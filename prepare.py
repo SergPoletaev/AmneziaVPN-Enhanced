@@ -68,6 +68,21 @@ def prepare(dest, report, m):
         raise RuntimeError("Batch route install missing")
     git(dest, "commit", "-m", "Enhanced: never suspend Windows Connection Manager process")
     applied.append({"local_patch": local_patch.name, "head": git(dest, "rev-parse", "HEAD"), "files": [target]})
+    # Keep the upstream OpenVPN version and source checksum. Register a
+    # recipe-owned patch for the two upstream C type corrections.
+    openvpn_patch = Path(__file__).resolve().parent / "patches/0002-openvpn-2.7-msvc.patch"
+    normalized.write_bytes(openvpn_patch.read_bytes().replace(b"\r\n", b"\n"))
+    git(dest, "apply", "--cached", "--check", str(normalized))
+    git(dest, "apply", "--cached", str(normalized))
+    openvpn_files = {
+        "recipes/openvpn/conandata.yml",
+        "recipes/openvpn/patches/0003-msvc-bool-and-extra-certs.patch",
+    }
+    verify(set(git(dest, "diff", "--cached", "--name-only").splitlines()), openvpn_files, "OpenVPN recipe patch scope")
+    git(dest, "checkout-index", "--force", "--", *sorted(openvpn_files))
+    verify(git(dest, "diff", "--name-only"), "", "OpenVPN index/worktree agreement")
+    git(dest, "commit", "-m", "Enhanced: backport OpenVPN 2.7.0 type fixes")
+    applied.append({"local_patch": openvpn_patch.name, "head": git(dest, "rev-parse", "HEAD"), "files": sorted(openvpn_files)})
     git(dest, "diff", "--check", m["base"], "HEAD")
     verify(git(dest, "status", "--porcelain"), "", "clean worktree")
     report.mkdir(parents=True)
