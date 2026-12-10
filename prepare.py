@@ -50,16 +50,22 @@ def prepare(dest, report, m):
     # process; retain the batch installation and rollback implementation.
     local_patch = Path(__file__).resolve().parent / "patches/0001-no-wcm-suspension.patch"
     target = "client/platforms/windows/daemon/wireguardutilswindows.cpp"
-    git(dest, "apply", "--check", str(local_patch))
-    git(dest, "apply", str(local_patch))
-    verify(git(dest, "diff", "--name-only"), target, "local safety patch scope")
+    # The controlling checkout on Windows can convert patch files to CRLF.
+    # Canonicalize patch bytes explicitly and apply to the Git index, not
+    # platform-dependent worktree bytes. No whitespace fuzz is allowed.
+    normalized = dest / ".git" / "enhanced-local.patch"
+    normalized.write_bytes(local_patch.read_bytes().replace(b"\r\n", b"\n"))
+    git(dest, "apply", "--cached", "--check", str(normalized))
+    git(dest, "apply", "--cached", str(normalized))
+    verify(git(dest, "diff", "--cached", "--name-only"), target, "local safety patch scope")
+    git(dest, "checkout-index", "--force", "--", target)
+    verify(git(dest, "diff", "--name-only"), "", "index/worktree agreement")
     source = (dest / target).read_text(encoding="utf-8")
     for forbidden in ("WcmServiceSuspender", "NtSuspendProcess", "NtResumeProcess", "SE_DEBUG_NAME", "PROCESS_SUSPEND_RESUME"):
         if forbidden in source:
             raise RuntimeError(f"Unsafe process suspension code remains: {forbidden}")
     if "return m_routeMonitor->addExclusionRoutes(prefixes);" not in source:
         raise RuntimeError("Batch route install missing")
-    git(dest, "add", "--", target)
     git(dest, "commit", "-m", "Enhanced: never suspend Windows Connection Manager process")
     applied.append({"local_patch": local_patch.name, "head": git(dest, "rev-parse", "HEAD"), "files": [target]})
     git(dest, "diff", "--check", m["base"], "HEAD")
