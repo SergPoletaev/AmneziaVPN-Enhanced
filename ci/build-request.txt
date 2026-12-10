@@ -1,1 +1,1 @@
-Candidate 1: integrated routing fixes, no wcmSvc suspension; audit + Windows x64 compile and targeted tests.
+Candidate 1 retry: normalize safety-patch bytes, apply to Git index, audit + Windows x64 compile and targeted tests.
