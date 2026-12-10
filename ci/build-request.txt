@@ -1,1 +1,2 @@
-Candidate 1 retry: OpenVPN 2.7.0 two upstream C type fixes; Release-only Conan dependencies; cache completed packages; audit + Windows compile + targeted test.
+mode=domain
+Candidate 2: optional Xray domain engine PR 3383, merged route-monitor changes, TLD parser and tests, Conan native package archive cache.
