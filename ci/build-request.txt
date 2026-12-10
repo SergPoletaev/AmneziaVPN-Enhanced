@@ -1,1 +1,1 @@
-Candidate 1 retry: normalize safety-patch bytes, apply to Git index, audit + Windows x64 compile and targeted tests.
+Candidate 1 retry: OpenVPN 2.7.0 two upstream C type fixes; Release-only Conan dependencies; cache completed packages; audit + Windows compile + targeted test.
