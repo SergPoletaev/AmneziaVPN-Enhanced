@@ -1,19 +1,39 @@
 name: Enhanced Windows candidate
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - manifest.json
-      - prepare.py
-      - .github/workflows/windows-candidate.yml
+    inputs:
+      mode:
+        description: 'Audit only (Linux) or audit + Windows compilation and test'
+        type: choice
+        options:
+          - audit
+          - windows
+        default: audit
+        required: true
 permissions:
   contents: read
 concurrency:
   group: enhanced-windows-candidate
   cancel-in-progress: true
 jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check script and manifest
+        run: |
+          python3 -m py_compile prepare.py
+          python3 -m json.tool manifest.json > /dev/null
+      - name: Verify pinned source integration
+        run: |
+          python3 prepare.py --dest candidate --report integration-report
+          cat integration-report/integration.json
   compile:
+    needs: audit
+    if: ${{ inputs.mode == 'windows' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -35,13 +55,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C candidate submodule update --init --recursive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Preserve source integration report
-        uses: actions/upload-artifact@v4
-        with:
-          name: untested-source-candidate
-          path: integration-report/
-          if-no-files-found: error
-          retention-days: 7
+      - name: Print source integration report
+        shell: pwsh
+        run: Get-Content integration-report/integration.json
       - name: Install Qt
         uses: jurplel/install-qt-action@v3
         with:
@@ -75,13 +91,17 @@ jobs:
         run: |
           ctest --test-dir deploy/build/client/tests -C Release -R '^LocalSocketControllerTest$' --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Preserve CMake and test diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-diagnostics
-          path: |
-            candidate/deploy/build/CMakeFiles/CMakeConfigureLog.yaml
-            candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Print diagnostics without artifact storage
+        if: failure()
+        shell: pwsh
+        run: |
+          $paths = @(
+            'candidate/deploy/build/CMakeFiles/CMakeConfigureLog.yaml',
+            'candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log'
+          )
+          foreach ($path in $paths) {
+            if (Test-Path $path) {
+              Write-Host "--- $path ---"
+              Get-Content $path -Tail 150
+            }
+          }
