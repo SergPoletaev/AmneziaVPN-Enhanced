@@ -1,0 +1,51 @@
+{
+  "upstream": "https://github.com/amnezia-vpn/amnezia-client.git",
+  "tag": "5.1.1.10",
+  "base": "c71e65d9cd04cbfcd58de4f3df22d63808996c63",
+  "patches": [
+    {
+      "pr": 3030,
+      "commits": [
+        "832fefd9ebe541ebb223ad48a1cf7c7e01d41f18",
+        "92996089e909738818457779c465764b59a13e27"
+      ],
+      "files": [
+        "client/daemon/daemon.cpp",
+        "client/daemon/daemon.h",
+        "client/daemon/wireguardutils.h",
+        "client/platforms/windows/daemon/windowsroutemonitor.cpp",
+        "client/platforms/windows/daemon/windowsroutemonitor.h",
+        "client/platforms/windows/daemon/wireguardutilswindows.cpp",
+        "client/platforms/windows/daemon/wireguardutilswindows.h"
+      ]
+    },
+    {
+      "pr": 3379,
+      "commits": [
+        "15c91644ac52788c886cf78cfb4a84ed444c60d7",
+        "0f284d44c83e6327342ed26499c7a46572b8f1d1"
+      ],
+      "files": [
+        "client/mozilla/localsocketcontroller.cpp",
+        "client/tests/CMakeLists.txt",
+        "client/tests/testLocalSocketController.cpp",
+        "client/vpnConnection.cpp"
+      ]
+    },
+    {
+      "pr": 3380,
+      "commits": [
+        "9cf1c8348c93a2fd06eab322ff3ba52562c18d1c",
+        "da5e08667f9632c0fdaae99ef7a8bfc61eb995d2"
+      ],
+      "files": [
+        "client/core/controllers/ipSplitTunnelingController.cpp",
+        "client/core/controllers/ipSplitTunnelingController.h",
+        "client/core/repositories/secureAppSettingsRepository.cpp",
+        "client/core/repositories/secureAppSettingsRepository.h",
+        "client/vpnConnection.cpp",
+        "client/vpnConnection.h"
+      ]
+    }
+  ]
+}
