@@ -46,6 +46,22 @@ def prepare(dest, report, m):
         touched = set(git(dest, "diff", "--name-only", before, "HEAD").splitlines())
         verify(touched, set(patch["files"]), f"PR {n} changed files")
         applied.append({"pr": n, "head": git(dest, "rev-parse", "HEAD"), "files": sorted(touched)})
+    # Project-owned safety change: remove suspension of the Windows service
+    # process; retain the batch installation and rollback implementation.
+    local_patch = Path(__file__).resolve().parent / "patches/0001-no-wcm-suspension.patch"
+    target = "client/platforms/windows/daemon/wireguardutilswindows.cpp"
+    git(dest, "apply", "--check", str(local_patch))
+    git(dest, "apply", str(local_patch))
+    verify(git(dest, "diff", "--name-only"), target, "local safety patch scope")
+    source = (dest / target).read_text(encoding="utf-8")
+    for forbidden in ("WcmServiceSuspender", "NtSuspendProcess", "NtResumeProcess", "SE_DEBUG_NAME", "PROCESS_SUSPEND_RESUME"):
+        if forbidden in source:
+            raise RuntimeError(f"Unsafe process suspension code remains: {forbidden}")
+    if "return m_routeMonitor->addExclusionRoutes(prefixes);" not in source:
+        raise RuntimeError("Batch route install missing")
+    git(dest, "add", "--", target)
+    git(dest, "commit", "-m", "Enhanced: never suspend Windows Connection Manager process")
+    applied.append({"local_patch": local_patch.name, "head": git(dest, "rev-parse", "HEAD"), "files": [target]})
     git(dest, "diff", "--check", m["base"], "HEAD")
     verify(git(dest, "status", "--porcelain"), "", "clean worktree")
     report.mkdir(parents=True)
