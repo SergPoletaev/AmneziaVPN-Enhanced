@@ -55,6 +55,7 @@ jobs:
       - name: Prepare pinned source candidate
         shell: pwsh
         run: |
+          git config --local core.autocrlf false
           python prepare.py --dest candidate --report integration-report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C candidate submodule update --init --recursive
