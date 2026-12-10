@@ -4,40 +4,57 @@ on:
     branches: [main]
     paths:
       - ci/build-request.txt
+      - ci/domain-build-request.txt
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Audit only (Linux) or audit + Windows compilation and test'
+        description: 'Baseline audit / Windows build or experimental domain engine validation'
         type: choice
         options:
           - audit
           - windows
+          - domain
         default: audit
         required: true
 permissions:
   contents: read
 concurrency:
   group: enhanced-windows-candidate
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   audit:
     runs-on: ubuntu-latest
+    outputs:
+      domain: ${{ steps.mode.outputs.domain }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select candidate variant
+        id: mode
+        env:
+          REQUEST_MODE: ${{ inputs.mode }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          domain=false
+          if [ "$REQUEST_MODE" = domain ]; then domain=true; fi
+          if [ "$EVENT" = push ] && [ -f ci/domain-build-request.txt ]; then domain=true; fi
+          echo "domain=$domain" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py
+          python3 -m py_compile prepare.py stage2/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify pinned source integration
         run: |
           python3 prepare.py --dest candidate --report integration-report
           cat integration-report/integration.json
+      - name: Integrate domain engine (experimental)
+        if: steps.mode.outputs.domain == 'true'
+        run: python3 stage2/integrate.py candidate integration-report
   compile:
     needs: audit
-    if: ${{ github.event_name == 'push' || inputs.mode == 'windows' }}
+    if: ${{ github.event_name == 'push' || inputs.mode == 'windows' || inputs.mode == 'domain' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -59,6 +76,12 @@ jobs:
           python prepare.py --dest candidate --report integration-report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C candidate submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Integrate domain engine (experimental)
+        if: needs.audit.outputs.domain == 'true'
+        shell: pwsh
+        run: |
+          python stage2/integrate.py candidate integration-report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Print source integration report
         shell: pwsh
@@ -138,6 +161,34 @@ jobs:
         shell: pwsh
         run: |
           ctest --test-dir deploy/build/client/tests -C Release -R '^LocalSocketControllerTest$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run all domain routing test suites
+        if: needs.audit.outputs.domain == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $json = ctest --test-dir deploy/build/client/tests -C Release --show-only=json-v1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tests = ($json | Out-String | ConvertFrom-Json).tests.name
+          $expected = @('DomainRoutingTest', 'DomainRouteMonitorTest', 'DomainRoutingOwnershipTest', 'DomainRoutingQmlTest')
+          foreach ($test in $expected) {
+            if ($tests -notcontains $test) { throw "Missing test: $test" }
+          }
+          ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test
+        if: failure()
+        shell: pwsh
+        run: |
+          $paths = @(
+            'candidate/deploy/build/CMakeFiles/CMakeConfigureLog.yaml',
+            'candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log'
+          )
+          foreach ($path in $paths) {
+            if (Test-Path $path) {
+              Write-Host "--- $path ---"
+              Get-Content $path -Tail 150
+            }
+          }
+ --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Print diagnostics without artifact storage
         if: failure()
