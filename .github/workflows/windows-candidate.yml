@@ -1,5 +1,9 @@
 name: Enhanced Windows candidate
 on:
+  push:
+    branches: [main]
+    paths:
+      - ci/build-request.txt
   workflow_dispatch:
     inputs:
       mode:
@@ -33,7 +37,7 @@ jobs:
           cat integration-report/integration.json
   compile:
     needs: audit
-    if: ${{ inputs.mode == 'windows' }}
+    if: ${{ github.event_name == 'push' || inputs.mode == 'windows' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
