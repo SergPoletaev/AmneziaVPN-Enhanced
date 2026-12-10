@@ -1,0 +1,52 @@
+diff --git a/client/core/utils/domainRouting.cpp b/client/core/utils/domainRouting.cpp
+--- a/client/core/utils/domainRouting.cpp
++++ b/client/core/utils/domainRouting.cpp
+@@ -10,9 +10,9 @@
+     /// <summary>Проверяет каноническое доменное имя.</summary>
+     /// <param name="name">Имя в ASCII-представлении.</param>
+     /// <returns>Признак допустимого DNS-имени.</returns>
+-    bool validDomain(const QString &name)
+-    {
+-        if (name.isEmpty() || name.size() > 253 || !name.contains('.')) {
++    bool validDomain(const QString &name, bool allowSingleLabel)
++    {
++        if (name.isEmpty() || name.size() > 253 || (!allowSingleLabel && !name.contains('.'))) {
+             return false;
+         }
+ 
+@@ -135,7 +135,7 @@
+         return Rule { RuleKind::Network, hostAddress.toString() };
+     }
+ 
+-    if (!validDomain(domain)) {
++    if (!validDomain(domain, wildcard)) {
+         return std::nullopt;
+     }
+ 
+diff --git a/client/tests/domainRouting/testDomainRouting.cpp b/client/tests/domainRouting/testDomainRouting.cpp
+--- a/client/tests/domainRouting/testDomainRouting.cpp
++++ b/client/tests/domainRouting/testDomainRouting.cpp
+@@ -89,7 +89,11 @@
+     QTest::newRow("root-dot") << "example.com." << "example.com";
+     QTest::newRow("wildcard") << " *.Example.COM. " << "*.example.com";
+     QTest::newRow("idn") << QString::fromUtf8("*.пример.рф") << "*.xn--e1afmkfd.xn--p1ai";
+-    QTest::newRow("ipv4") << "192.0.2.3" << "192.0.2.3";
++    QTest::newRow("tld-ru") << "*.RU." << "*.ru";
++    QTest::newRow("tld-su") << "*.su" << "*.su";
++    QTest::newRow("tld-idn") << QString::fromUtf8("*.рф") << "*.xn--p1ai";
++    QTest::newRow("tld-ace") << "*.xn--p1ai" << "*.xn--p1ai";
++    QTest::newRow("ipv4") << "192.0.2.3" << "192.0.2.3";
+     QTest::newRow("ipv4-url") << "https://192.0.2.3/path" << "192.0.2.3";
+     QTest::newRow("cidr") << "192.0.2.129/24" << "192.0.2.0/24";
+     QTest::newRow("ipv6") << "2001:db8::1234" << "2001:db8::1234";
+@@ -100,7 +104,9 @@
+            QStringLiteral("https://*.example.com"), QStringLiteral("example.com.."), QStringLiteral("bad_.example.com"),
+            QStringLiteral("-bad.example.com"), QStringLiteral("192.0.2.1/33"), QStringLiteral("192.0.2.1/024"),
+            QStringLiteral("192.0.2.1/"), QStringLiteral("regexp:.*"), QStringLiteral("https://user@example.com"),
+-           QStringLiteral("file://example.com/path"), QStringLiteral("*.127.0.0.1") }) {
++           QStringLiteral("file://example.com/path"), QStringLiteral("*.127.0.0.1"),
++           QStringLiteral("ru"), QStringLiteral("*.123"), QStringLiteral("*.-ru"),
++           QStringLiteral("*.ru-"), QStringLiteral("*..ru") }) {
+         QTest::newRow(qPrintable(QStringLiteral("reject-") + invalid)) << invalid << QString();
+     }
+ }
