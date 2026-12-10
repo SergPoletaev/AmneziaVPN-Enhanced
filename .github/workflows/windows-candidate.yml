@@ -173,21 +173,7 @@ jobs:
           foreach ($test in $expected) {
             if ($tests -notcontains $test) { throw "Missing test: $test" }
           }
-          ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test
-        if: failure()
-        shell: pwsh
-        run: |
-          $paths = @(
-            'candidate/deploy/build/CMakeFiles/CMakeConfigureLog.yaml',
-            'candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log'
-          )
-          foreach ($path in $paths) {
-            if (Test-Path $path) {
-              Write-Host "--- $path ---"
-              Get-Content $path -Tail 150
-            }
-          }
- --no-tests=error --output-on-failure
+          ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test$' --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Print diagnostics without artifact storage
         if: failure()
