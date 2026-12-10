@@ -1,2 +1,2 @@
 mode=domain
-Candidate 2: optional Xray domain engine PR 3383, merged route-monitor changes, TLD parser and tests, Conan native package archive cache.
+Candidate 2: PR 3383 domain engine, adapted overlay exclusion, TLD tests, Conan archive cache. Retry after CI test-filter syntax correction.
