@@ -1,0 +1,38 @@
+diff --git a/recipes/openvpn/conandata.yml b/recipes/openvpn/conandata.yml
+--- a/recipes/openvpn/conandata.yml
++++ b/recipes/openvpn/conandata.yml
+@@ -1,4 +1,5 @@
+ patches:
+   "2.7.0":
+     - patch_file: "patches/0001-carefully-handle-CMAKE_GENERATOR_PLATFORM.patch"
+     - patch_file: "patches/0002-explicitly-pass-unicode-everywhere.patch"
++    - patch_file: "patches/0003-msvc-bool-and-extra-certs.patch"
+diff --git a/recipes/openvpn/patches/0003-msvc-bool-and-extra-certs.patch b/recipes/openvpn/patches/0003-msvc-bool-and-extra-certs.patch
+new file mode 100644
+--- /dev/null
++++ b/recipes/openvpn/patches/0003-msvc-bool-and-extra-certs.patch
+@@ -0,0 +1,24 @@
++diff --git a/src/openvpn/options.c b/src/openvpn/options.c
++--- a/src/openvpn/options.c
+++++ b/src/openvpn/options.c
++@@ -4177,7 +4177,7 @@
++     errs |= check_file_access_inline(options->cert_file_inline, CHKACC_FILE | CHKACC_ACCEPT_URI,
++                                      options->cert_file, R_OK, "--cert");
++ 
++-    errs |= check_file_access_inline(options->extra_certs_file, CHKACC_FILE,
+++    errs |= check_file_access_inline(options->extra_certs_file_inline, CHKACC_FILE,
++                                      options->extra_certs_file, R_OK, "--extra-certs");
++ 
++     if (!(options->management_flags & MF_EXTERNAL_KEY))
++diff --git a/src/openvpn/ssl.c b/src/openvpn/ssl.c
++--- a/src/openvpn/ssl.c
+++++ b/src/openvpn/ssl.c
++@@ -2264,7 +2264,7 @@
++ 
++     free(multi->remote_ciphername);
++     multi->remote_ciphername = options_string_extract_option(options, "cipher", NULL);
++-    multi->remote_usescomp = strstr(options, ",comp-lzo,");
+++    multi->remote_usescomp = (strstr(options, ",comp-lzo,") != NULL);
++ 
++     /* In OCC we send '[null-cipher]' instead 'none' */
++     if (multi->remote_ciphername && strcmp(multi->remote_ciphername, "[null-cipher]") == 0)
