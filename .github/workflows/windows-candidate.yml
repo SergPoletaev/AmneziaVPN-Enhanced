@@ -96,8 +96,15 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
-          path: ~/.conan2/p
-          key: conan-v2.28-release-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('candidate/conanfile.py', 'candidate/recipes/**', 'candidate/cmake/conan_provider.cmake', 'candidate/cmake/recipes_bootstrap.cmake') }}
+          path: ${{ runner.temp }}/enhanced-conan-packages.tgz
+          key: conan-archive-v2.28-release-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('candidate/conanfile.py', 'candidate/recipes/**', 'candidate/cmake/conan_provider.cmake', 'candidate/cmake/recipes_bootstrap.cmake') }}
+      - name: Import cached Conan packages
+        if: steps.conan-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          conan cache restore "$env:RUNNER_TEMP/enhanced-conan-packages.tgz"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure Release and build dependencies
         id: configure
         working-directory: candidate
@@ -105,20 +112,20 @@ jobs:
         run: |
           cmake -S . -B deploy/build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR" "-DCMAKE_VS_GLOBALS=UseMultiToolTask=true;EnforceProcessCountAcrossBuilds=true" -DAMNEZIA_BUILD_TESTS=ON -DCONAN_INSTALL_BUILD_CONFIGURATIONS=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Clean disposable Conan build folders
+      - name: Export completed Conan recipes and binaries
         if: steps.configure.outcome == 'success' && steps.conan-cache.outputs.cache-hit != 'true'
-        id: clean-cache
+        id: export-cache
         shell: pwsh
         continue-on-error: true
         run: |
-          conan cache clean "*" --source --build --download --temp
+          conan cache save "*/*:*" --no-source --file "$env:RUNNER_TEMP/enhanced-conan-packages.tgz"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Save completed Conan dependencies
-        if: steps.configure.outcome == 'success' && steps.clean-cache.outcome == 'success' && steps.conan-cache.outputs.cache-hit != 'true'
+      - name: Save completed Conan archive
+        if: steps.configure.outcome == 'success' && steps.export-cache.outcome == 'success' && steps.conan-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
-          path: ~/.conan2/p
+          path: ${{ runner.temp }}/enhanced-conan-packages.tgz
           key: ${{ steps.conan-cache.outputs.cache-primary-key }}
       - name: Compile client and service (no installer, no production secrets)
         working-directory: candidate
