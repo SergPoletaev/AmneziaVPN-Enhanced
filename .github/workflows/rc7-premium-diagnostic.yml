@@ -1,0 +1,53 @@
+name: RC7 Premium diagnostic portable
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc7-premium-diagnostic-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fetch pinned library, test offline and build portable core
+        working-directory: stage15
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED='0'
+          go mod tidy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path ../portable -Force | Out-Null
+          go build -trimpath -ldflags="-s -w" -o ../portable/Premium-Diagnostic-Core.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          '{"action":"inspect","key":"invalid"}' | ../portable/Premium-Diagnostic-Core.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item go.mod,go.sum,RC7-Premium-Diagnostic.ps1,RC7-Premium-Diagnostic.cmd,README-RU.md -Destination ../portable
+          $module=go list -m -f '{{.Dir}}' github.com/amnezia-vpn/libagw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $module 'LICENSE') ../portable/libagw-LICENSE.txt
+          Copy-Item ../LICENSE ../portable/LICENSE.txt
+      - name: Check Windows PowerShell GUI syntax (no launch)
+        shell: powershell
+        run: |
+          $tokens=$null;$errors=$null
+          [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'portable/RC7-Premium-Diagnostic.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Out-Host; throw 'GUI syntax failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RC7-Premium-Diagnostic-Portable
+          path: portable/
+          if-no-files-found: error
+          retention-days: 7
