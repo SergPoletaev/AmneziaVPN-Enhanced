@@ -155,7 +155,7 @@ jobs:
         run: |
           python stage8/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Apply test installer guard
+      - name: Apply test installer guard and live-route source integration
         if: needs.audit.outputs.package == 'true'
         shell: pwsh
         run: |

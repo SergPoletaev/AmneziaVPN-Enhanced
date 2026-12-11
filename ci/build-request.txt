@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-11-rc6-release-gate-merged-validation
+request=2026-12-11-rc6-windows-source-newline-fix

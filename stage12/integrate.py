@@ -9,7 +9,12 @@ CMAKE = "client/tests/CMakeLists.txt"
 PROBE = "client/tests/enhancedLiveRoutes.cpp"
 
 def git(root, *args):
-    return subprocess.check_output(["git", *args], cwd=root).decode("utf-8").strip()
+    proc = subprocess.run(["git", *args], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = proc.stdout.decode("utf-8", errors="replace").strip()
+    if proc.returncode:
+        print(output, file=sys.stderr, flush=True)
+        raise RuntimeError(f"git {' '.join(args)} exited {proc.returncode}")
+    return output
 
 def replace(path, old, new):
     data = path.read_bytes().decode("utf-8")
@@ -58,12 +63,18 @@ endif()
 
 amnezia_copy_runtime_dlls()
 ''')
-    (root / PROBE).write_bytes((ROOT / "enhancedLiveRoutes.cpp").read_bytes())
+    # The outer checkout can contain CRLF on Windows even though the prepared
+    # upstream repo uses core.autocrlf=false. Normalize imported source bytes.
+    probe = (ROOT / "enhancedLiveRoutes.cpp").read_bytes().replace(b"\r\n", b"\n")
+    if b"\r" in probe:
+        raise RuntimeError("Unexpected bare CR in live-route probe")
+    (root / PROBE).write_bytes(probe)
     expected = {TEST, CMAKE, PROBE}
     git(root, "add", "--", *sorted(expected))
     if set(git(root, "diff", "--cached", "--name-only").splitlines()) != expected:
         raise RuntimeError("Unexpected validation scope")
     git(root, "diff", "--cached", "--check")
+    print("Stage 12 staged whitespace check passed", flush=True)
     git(root, "commit", "-m", "Enhanced: real settings roundtrip and disposable live route RPC probe")
 
 if __name__ == "__main__":
