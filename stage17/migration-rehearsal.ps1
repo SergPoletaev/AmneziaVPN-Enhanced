@@ -85,7 +85,7 @@ try{
     $report.original_client_started=$true
     $originalClientHash=(Get-FileHash -LiteralPath $client -Algorithm SHA256).Hash
     Close-TestClient
-    New-Item -Path $reg -Force|Out-Null
+    if(!(Test-Path -LiteralPath $reg)){New-Item -Path $reg|Out-Null}
     New-ItemProperty -LiteralPath $reg -Name $marker -PropertyType String -Value $token -Force|Out-Null
     Save-Evidence
     Invoke-Installer $maint '--default-answer --confirm-command purge' 'official-remove'
@@ -95,7 +95,7 @@ try{
     $report.marker_after_original_removal=Test-Marker
     Save-Evidence
     if(!$report.marker_after_original_removal){throw 'Synthetic registry setting lost during official removal'}
-    & (Join-Path $PSScriptRoot '../stage7/installer-smoke.ps1') -ArtifactDir $artifact -EvidenceDir (Join-Path $evidence 'enhanced-smoke') -ExpectedRun 48846952936 -ExpectedCommit '2a6a99750912e9e22e507090f0ba0c315591aea7' -ExpectedArtifact 16557792448 -CandidateVersion rc8 -Extended
+    & (Join-Path $PSScriptRoot '../stage7/installer-smoke.ps1') -ArtifactDir $artifact -EvidenceDir (Join-Path $evidence 'enhanced-smoke') -ExpectedRun 48846952936 -ExpectedCommit '2a6a99750912e9e22e507090f0ba0c315591aea7' -ExpectedArtifact 16557792448 -CandidateVersion rc8 -Extended -MigrationMarkerToken $token
     $report.enhanced_lifecycle_passed=$true
     $report.marker_after_enhanced=Test-Marker
     Save-Evidence
@@ -117,6 +117,7 @@ try{
     }
     $report.passed=(!$report.error -and !$report.rollback_error -and $report.original_sha256_verified -and $report.original_signature_valid -and $report.candidate_sha256_verified -and $report.original_installed -and $report.original_removed -and $report.marker_after_original_removal -and $report.enhanced_lifecycle_passed -and $report.marker_after_enhanced -and $report.official_reinstalled -and $report.official_binary_restored -and $report.official_service_restored -and $report.official_client_restarted -and $report.marker_after_rollback)
     Save-Evidence
+    $report|ConvertTo-Json -Depth 6|Out-Host
 }
 if(!$report.passed){throw 'Migration rehearsal did not pass; inspect migration-report.json'}
 Write-Host 'Synthetic official -> RC8 -> official rehearsal passed. No real subscription or tunnel tested.'

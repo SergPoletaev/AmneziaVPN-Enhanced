@@ -7,7 +7,8 @@ param(
     [ValidateSet('rc3','rc4','rc5','rc6','rc7','rc8')][string]$CandidateVersion = 'rc3',
     [switch]$CleanOnly,
     [switch]$Extended,
-    [switch]$LiveRoutes
+    [switch]$LiveRoutes,
+    [string]$MigrationMarkerToken = ''
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -62,6 +63,13 @@ $report = [ordered]@{
     premium_verified = $false
     passed = $false
     error = $null
+}
+function Assert-MigrationMarker([string]$phase) {
+    if (!$MigrationMarkerToken) { return }
+    $key = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
+    $value = (Get-ItemProperty -LiteralPath $key -Name 'EnhancedMigrationSyntheticMarker' -ErrorAction SilentlyContinue).EnhancedMigrationSyntheticMarker
+    if ($value -cne $MigrationMarkerToken) { throw "Migration marker changed at $phase" }
+    Write-Host "Migration marker retained: $phase"
 }
 function Save-Report {
     $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'smoke-report.json') -Encoding utf8
@@ -256,6 +264,7 @@ try {
         if (Test-Path -LiteralPath $target) { throw 'Target is not clean after fixture test' }
         Save-Report
     }
+    Assert-MigrationMarker 'after refusal fixtures'
     # Positive test: confirm only the VM warning; do not disable UAC or endpoint protection.
     $code = Invoke-Bounded $exe.FullName ('--root "' + $target + '" --accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install') 'clean-install' 240
     if ($code -ne 0 -or !(Test-Path -LiteralPath $client) -or !(Test-Path -LiteralPath $serviceExe) -or !(Test-Path -LiteralPath $maintenance)) {
@@ -263,6 +272,7 @@ try {
     }
     $s = Get-ServiceRecord
     if (!$s -or $s.PathName.Trim('"') -ne $serviceExe) { throw 'Unexpected service path' }
+    Assert-MigrationMarker 'after candidate installation'
     $report.clean_install = $true
     $report.service_running_after_install = ((Get-TestService $service).Status -eq 'Running')
     Save-Report
@@ -349,10 +359,13 @@ try {
     if ($Extended) {
         # A synthetic non-secret setting, not the user's actual VPN configuration.
         $testKey = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
-        New-Item -Path $testKey -Force | Out-Null
+        Assert-MigrationMarker 'before synthetic preservation fixture'
+        # Registry provider New-Item -Force can erase an existing key and its values.
+        if (!(Test-Path -LiteralPath $testKey)) { New-Item -Path $testKey | Out-Null }
         $testToken = [Guid]::NewGuid().ToString('N')
         New-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -Value $testToken -PropertyType String -Force | Out-Null
     }
+    Assert-MigrationMarker 'after synthetic preservation fixture'
     $code = Invoke-Bounded $maintenance '--default-answer --confirm-command purge' 'uninstall' 240
     if ($code -ne 0) { throw 'Maintenance tool purge failed' }
     Wait-ServiceAbsent $service
@@ -371,6 +384,7 @@ try {
     $report.settings_residue_present = (Test-Path 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN') -or
         (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
         (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
+    Assert-MigrationMarker 'after candidate uninstall'
     $report.uninstall = $true
     if ($Extended) {
         $report.ipc_absent_after_uninstall = Test-ServicePipe $false
