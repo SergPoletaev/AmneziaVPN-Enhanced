@@ -1,0 +1,36 @@
+name: RC5 extended validation (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc5-validation-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  extended:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test local backup inspector with synthetic inputs
+        shell: pwsh
+        run: ./stage11/test-backup-check.ps1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Enhanced-5.1.1.10-rc5-Windows-x64-VM-ONLY
+          run-id: '48777088292'
+          github-token: ${{ github.token }}
+          path: rc5
+      - name: Verify extended install guards and IPC lifecycle
+        shell: pwsh
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'rc5') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun 48777088292 -ExpectedCommit 66fad00ea3f2bafb47ce3ca821339bd3e8641ddb -ExpectedArtifact 16520741974 -CandidateVersion rc5 -Extended
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: RC5-extended-validation-evidence
+          path: smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 7

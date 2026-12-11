@@ -1,8 +1,8 @@
 # Consolidated release gates / Укрупнённый план выпуска
 
-## Текущая точка: RC4
+## Текущая точка: RC5
 
-Run [48701376002](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48701376002). Source audit passed; Windows build was running when this roadmap was adopted. Do not cancel it or request another build merely for documentation. The packaged candidate must pass its own smoke on a separate clean Windows runner, including the installer refusal guard without script exceptions, service start/stop/restart, client process survival and uninstall. Failure blocks progression until diagnosed.
+RC5 [48777088292](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48777088292) passed all three CI jobs and the basic runtime smoke. The next [extended validation](rc5-extended-validation.md) uses the same binary; network, complete UI, Premium and real migration remain unverified. Do not request a new build merely for documentation.
 
 ## Блок A — единый функциональный кандидат RC5
 

@@ -5,7 +5,8 @@ param(
     [string]$ExpectedCommit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e',
     [long]$ExpectedArtifact = 16479504396,
     [ValidateSet('rc3','rc4','rc5')][string]$CandidateVersion = 'rc3',
-    [switch]$CleanOnly
+    [switch]$CleanOnly,
+    [switch]$Extended
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -25,6 +26,13 @@ $maintenance = Join-Path $target 'maintenancetool.exe'
 $service = 'AmneziaVPN-service'
 $tunnel = 'AmneziaWGTunnel$AmneziaVPN'
 $report = [ordered]@{
+    extended = [bool]$Extended
+    extended_guard = $false
+    ipc_after_start = $false
+    ipc_after_restart = $false
+    ipc_absent_after_stop = $false
+    ipc_absent_after_uninstall = $false
+    synthetic_settings_retained = $false
     candidate_run = $ExpectedRun
     candidate_commit = $ExpectedCommit
     artifact_id = $ExpectedArtifact
@@ -76,6 +84,30 @@ function Wait-ServiceAbsent([string]$name) {
 }
 function Get-ServiceRecord {
     Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
+}
+# The upstream Windows QLocalServer uses local:AmneziaVpnIpcInterface.
+# A successful open tests the transport only; no RPC or privileged operation.
+function Test-ServicePipe([bool]$Expected) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(12)
+    do {
+        $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'local:AmneziaVpnIpcInterface', [IO.Pipes.PipeDirection]::InOut)
+        $opened = $false
+        try { $pipe.Connect(500); $opened = $pipe.IsConnected }
+        catch [TimeoutException] { }
+        catch [IO.IOException] { }
+        finally { $pipe.Dispose() }
+        if ($opened -eq $Expected) { return $true }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $false
+}
+function Assert-Refused([string]$label) {
+    $code = Invoke-Bounded $exe.FullName ('--root "' + $target + '" --accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install') $label 90
+    $log = (Get-Content -Raw -LiteralPath (Join-Path $evidence "$label.stdout.txt")) + (Get-Content -Raw -LiteralPath (Join-Path $evidence "$label.stderr.txt"))
+    if ($code -eq 0 -or $log -notmatch 'ENHANCED_PREFLIGHT_BLOCKED:' -or
+        $log -match '(?im)\b(?:perform|undo|backup)\s+(?:AmneziaVPN\s+)?operation[:=]|CreateService SUCCESS|Installation finished!|post_uninstall\.cmd|TypeError|ReferenceError|SyntaxError') {
+        throw "$label was not safely refused"
+    }
 }
 $sentinel = $false
 try {
@@ -131,6 +163,34 @@ try {
     if (Test-Path -LiteralPath $target) { throw 'Guard left unexpected target directory' }
 
     }
+    if ($Extended) {
+        if ($CandidateVersion -ne 'rc5' -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
+        # Only dummy services/files on the disposable runner. Never run the dummy.
+        & sc.exe create $tunnel binPath= "$env:SystemRoot\System32\cmd.exe" start= disabled | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create tunnel sentinel' }
+        $tunnelBefore = Get-CimInstance Win32_Service | Where-Object Name -eq $tunnel
+        Assert-Refused 'blocked-tunnel'
+        $tunnelAfter = Get-CimInstance Win32_Service | Where-Object Name -eq $tunnel
+        if (!$tunnelAfter -or $tunnelAfter.PathName -ne $tunnelBefore.PathName -or $tunnelAfter.StartMode -ne 'Disabled' -or (Test-Path -LiteralPath $target)) {
+            throw 'Tunnel sentinel changed'
+        }
+        & sc.exe delete $tunnel | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Could not delete tunnel sentinel' }
+        Wait-ServiceAbsent $tunnel
+        New-Item -ItemType Directory -Path $target | Out-Null
+        $marker = Join-Path $target 'foreign-install-marker.txt'
+        Set-Content -LiteralPath $marker -Value 'synthetic-foreign-install' -Encoding ascii
+        $markerHash = (Get-FileHash -LiteralPath $marker).Hash
+        Assert-Refused 'blocked-directory'
+        if (!(Test-Path -LiteralPath $marker) -or (Get-FileHash -LiteralPath $marker).Hash -ne $markerHash -or
+            @(Get-ChildItem -LiteralPath $target -Force).Count -ne 1 -or (Get-TestService $service)) {
+            throw 'Existing installation directory changed'
+        }
+        Remove-Item -LiteralPath $marker
+        Remove-Item -LiteralPath $target
+        $report.extended_guard = $true
+        Save-Report
+    }
     # Positive test: confirm only the VM warning; do not disable UAC or endpoint protection.
     $code = Invoke-Bounded $exe.FullName ('--root "' + $target + '" --accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install') 'clean-install' 240
     if ($code -ne 0 -or !(Test-Path -LiteralPath $client) -or !(Test-Path -LiteralPath $serviceExe) -or !(Test-Path -LiteralPath $maintenance)) {
@@ -145,6 +205,7 @@ try {
         Start-Service -Name $service
         (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
         $report.service_start = $true
+        if ($Extended) { $report.ipc_after_start = Test-ServicePipe $true }
         # SCM can report Running before accepting service controls.
         $ready = $false
         for ($i=0; $i -lt 30; $i++) {
@@ -163,9 +224,11 @@ try {
         if ($stopCode -ne 0) { throw "sc stop failed: $stopCode" }
         (Get-TestService $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         $report.service_stop = $true
+        if ($Extended) { $report.ipc_absent_after_stop = Test-ServicePipe $false }
         Start-Service -Name $service
         (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
         $report.service_restart = $true
+        if ($Extended) { $report.ipc_after_restart = Test-ServicePipe $true }
     } catch {
         $report.service_error = $_.Exception.Message
         Write-Warning $report.service_error
@@ -199,6 +262,13 @@ try {
     if (Test-Path -LiteralPath $serviceLog) {
         Get-Content -LiteralPath $serviceLog -Tail 150 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-log-before-purge.txt')
     }
+    if ($Extended) {
+        # A synthetic non-secret setting, not the user's actual VPN configuration.
+        $testKey = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
+        New-Item -Path $testKey -Force | Out-Null
+        $testToken = [Guid]::NewGuid().ToString('N')
+        New-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -Value $testToken -PropertyType String -Force | Out-Null
+    }
     $code = Invoke-Bounded $maintenance '--default-answer --confirm-command purge' 'uninstall' 240
     if ($code -ne 0) { throw 'Maintenance tool purge failed' }
     Wait-ServiceAbsent $service
@@ -218,9 +288,21 @@ try {
         (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
         (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
     $report.uninstall = $true
+    if ($Extended) {
+        $report.ipc_absent_after_uninstall = Test-ServicePipe $false
+        $report.synthetic_settings_retained = ((Get-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -ErrorAction SilentlyContinue).EnhancedSyntheticPreservationTest -eq $testToken)
+        if ($report.synthetic_settings_retained) {
+            Remove-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest'
+        }
+    }
     $report.clean_lifecycle_passed = ($report.clean_install -and $report.service_start -and $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
     $report.passed = ($report.existing_service_guard -and $report.service_start -and
         $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
+    if ($Extended) {
+        $report.passed = ($report.passed -and $report.extended_guard -and $report.ipc_after_start -and
+            $report.ipc_after_restart -and $report.ipc_absent_after_stop -and $report.ipc_absent_after_uninstall -and
+            $report.synthetic_settings_retained)
+    }
     if ($CleanOnly) {
         if (!$report.clean_lifecycle_passed) { throw 'Clean-only diagnostic failed; guard is not evaluated' }
         Write-Host 'Clean lifecycle diagnostic passed; full installer gate NOT passed.'
