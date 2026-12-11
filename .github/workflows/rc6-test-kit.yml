@@ -19,11 +19,12 @@ jobs:
         run: |
           ./stage13/test-evidence.ps1
           ./stage11/test-backup-check.ps1
+          ./stage13/test-portable-export.ps1
       - name: Assemble local test kit
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path kit -Force | Out-Null
-          Copy-Item stage13/RC6-Test-Assistant.ps1,stage13/RC6-Test-Assistant.cmd,stage13/network-evidence.ps1,stage13/README-RU.md,stage11/backup-check.ps1 -Destination kit
+          Copy-Item stage13/RC6-Test-Assistant.ps1,stage13/RC6-Test-Assistant.cmd,stage13/network-evidence.ps1,stage13/export-portable-rules.ps1,stage13/README-RU.md,stage11/backup-check.ps1 -Destination kit
           Copy-Item LICENSE -Destination kit/LICENSE.txt
       - uses: actions/upload-artifact@v7
         with:

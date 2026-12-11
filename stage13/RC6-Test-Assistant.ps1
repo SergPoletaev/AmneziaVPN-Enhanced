@@ -37,8 +37,9 @@ $measure=Button 'Снять показания' 18 306 180
 $export=Button 'Сохранить JSON' 208 306 180
 $backup=Button 'Сравнить резервные копии' 398 306 246
 $clear=Button 'Новый сеанс' 654 306 176
-$status=Label 'Готово. Никакие сетевые запросы ещё не выполнялись.' 18 352 810 38
-$log=[Windows.Forms.TextBox]::new();$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.Font=[Drawing.Font]::new('Consolas',10);$log.SetBounds(18,394,812,260);$form.Controls.Add($log)
+$portable=Button 'Экспорт правил для отката' 18 349 310
+$status=Label 'Готово. Никакие сетевые запросы ещё не выполнялись.' 18 391 810 38
+$log=[Windows.Forms.TextBox]::new();$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.Font=[Drawing.Font]::new('Consolas',10);$log.SetBounds(18,433,812,221);$form.Controls.Add($log)
 $script:baselines=@{}
 $script:records=[Collections.Generic.List[object]]::new()
 $script:backupResult=$null
@@ -103,6 +104,26 @@ $export.Add_Click({
         try {$writer=[IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false));try{$writer.Write($json)}finally{$writer.Dispose()}}finally{$stream.Dispose()}
         $status.Text='Отчёт сохранён локально.'
     } catch {$status.Text='Не удалось сохранить: выберите новый файл JSON.'} finally {$dialog.Dispose()}
+})
+$portable.Add_Click({
+    if([Windows.Forms.MessageBox]::Show('Экспортируются только переносимые IPv4-правила и точные домены с сохранёнными IP. Маски и динамическая доменная база не переносятся. Файл содержит адреса правил: храните его локально. Импорт выполняется вручную в нужном режиме официального клиента после создания резервной копии. Продолжить?','Экспорт для отката','YesNo','Warning') -ne 'Yes'){return}
+    $open=[Windows.Forms.OpenFileDialog]::new()
+    $save=[Windows.Forms.SaveFileDialog]::new()
+    try{
+        $open.Filter='Amnezia backup (*.backup)|*.backup|All files (*.*)|*.*'
+        $open.Title='Резервная копия Enhanced'
+        if($open.ShowDialog($form) -ne 'OK'){return}
+        $choice=[Windows.Forms.MessageBox]::Show('Да — список «Напрямую». Нет — список «Только через VPN». Отмена — выход.','Режим экспорта','YesNoCancel','Question')
+        if($choice -eq 'Cancel'){return}
+        $which=if($choice -eq 'Yes'){'direct'}else{'vpn_only'}
+        $save.Filter='JSON (*.json)|*.json'
+        $save.FileName="portable-$which.json"
+        if($save.ShowDialog($form) -ne 'OK'){return}
+        $stats=(& (Join-Path $PSScriptRoot 'export-portable-rules.ps1') -Backup $open.FileName -Mode $which -Output $save.FileName)|ConvertFrom-Json
+        Append-Log ($stats|ConvertTo-Json -Depth 5)
+        $status.Text="Экспортировано: $($stats.manual_exported+$stats.managed_exported); пропущено: $($stats.manual_skipped+$stats.managed_skipped). Проверьте перед импортом."
+    }catch{$status.Text='Экспорт не выполнен. Проверьте формат резервной копии и выберите новый JSON-файл.'}
+    finally{$open.Dispose();$save.Dispose()}
 })
 $clear.Add_Click({
     if([Windows.Forms.MessageBox]::Show('Очистить текущий сеанс? Несохранённые показания будут потеряны.','Новый сеанс','YesNo','Question') -eq 'Yes'){

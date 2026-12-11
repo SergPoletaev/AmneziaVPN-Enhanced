@@ -2,7 +2,7 @@
 
 ## Текущая точка: RC6
 
-RC6 [build 48800996082](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48800996082) and [runtime 48806383473](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48806383473) passed compilation, eight regression suites, synthetic repository backup roundtrip and full extended runtime gate on the same installer. Strict directory preservation including existing log passed. Real IPC route tests verified 1,000 and 10,000 routes added/deleted, no residual routes. RPC timings: add 171/1747 ms, delete 228/1672 ms. Actual tunnel, full UI, Premium, migration and comparative 50k live test remain unverified. Local test kit is in stage13; use the same RC6 binary, no new build. Do not request a new build merely for documentation.
+RC6 [build 48800996082](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48800996082) and [runtime 48806383473](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48806383473) passed compilation, eight regression suites, synthetic repository backup roundtrip and full extended runtime gate on the same installer. Strict directory preservation including existing log passed. Real IPC route tests verified 1,000 and 10,000 routes added/deleted, no residual routes. RPC timings: add 171/1747 ms, delete 228/1672 ms. Actual tunnel, full UI, Premium, migration and comparative 50k live test remain unverified. Local test kit is in stage13; portable rollback export uses the pinned upstream list JSON schema, explicitly reports unsupported dynamic domain rules and keeps backups unchanged. Use the same RC6 binary, no new build. Do not request a new build merely for documentation.
 
 ## Блок A — единый функциональный кандидат RC5/RC6
 
