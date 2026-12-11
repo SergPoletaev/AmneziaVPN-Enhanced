@@ -438,6 +438,13 @@ QStringList IpSplitTunnelingUiController::currentSiteNames() const""")
                 tr=m.find("translation")
                 if tr is None: tr=ET.SubElement(m,"translation")
                 tr.attrib.pop("type",None); tr.text=dst
+    # QtTest may have no captured console on Windows. Always produce durable
+    # text/XML results for the live domain routing suite; no changes to assertions.
+    rep("client/tests/domainRouting/CMakeLists.txt",
+        "add_test(NAME DomainRoutingTest COMMAND test_domain_routing)",
+        """add_test(NAME DomainRoutingTest COMMAND test_domain_routing
+    -o "\${CMAKE_CURRENT_BINARY_DIR}/DomainRoutingTest.txt,txt"
+    -o "\${CMAKE_CURRENT_BINARY_DIR}/DomainRoutingTest.xml,xml")""".replace("\\$", "$"))
     # Restore exact source keys after the Stage21 brand casing update.
     ET.indent(tree,space="    ")
     changes[TS]='<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n'+ET.tostring(tree,encoding="unicode")+"\n"

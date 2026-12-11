@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-12-vopren-rc10-consolidated-brand-bulk-translation
+request=2026-12-12-rc10-domain-test-explicit-diagnostics

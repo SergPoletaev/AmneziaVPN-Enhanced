@@ -1,4 +1,4 @@
-name: Vopren Windows candidate
+name: VoPreN Windows candidate
 on:
   push:
     branches: [main]
@@ -295,8 +295,55 @@ jobs:
           foreach ($test in $expected) {
             if ($tests -notcontains $test) { throw "Missing test: $test" }
           }
+          $suite = ($json | Out-String | ConvertFrom-Json).tests | Where-Object name -eq 'DomainRoutingTest'
+          $envEntries = @($suite.properties | Where-Object name -eq 'ENVIRONMENT' | ForEach-Object { $_.value })
+          $xrayEntry = @($envEntries | Where-Object { $_ -like 'AMNEZIA_XRAY_LIBRARY=*' })
+          if ($xrayEntry.Count -ne 1) { throw 'DomainRoutingTest has no unique live Xray library; refusing a skipped live gate' }
+          $xrayPath = $xrayEntry[0].Substring('AMNEZIA_XRAY_LIBRARY='.Length)
+          $dll = Get-Item -LiteralPath $xrayPath -ErrorAction Stop
+          Write-Host "Live test Xray DLL: $($dll.FullName); bytes=$($dll.Length)"
+          Write-Host "Xray SHA256: $((Get-FileHash -LiteralPath $dll.FullName -Algorithm SHA256).Hash)"
+          $bin = Get-Item -LiteralPath $suite.command[0] -ErrorAction Stop
+          $reportDir = Join-Path $PWD 'deploy/build/client/tests/domainRouting'
+          $txt = Join-Path $reportDir 'DomainRoutingTest.txt'
+          $xml = Join-Path $reportDir 'DomainRoutingTest.xml'
+          foreach ($path in @($txt,$xml)) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+          }
           ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test$' --no-tests=error --output-on-failure
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $testExit = $LASTEXITCODE
+          if (Test-Path -LiteralPath $txt) {
+            Write-Host '--- QtTest detailed domain routing report ---'
+            Get-Content -LiteralPath $txt | Out-Host
+          } else {
+            Write-Warning 'QtTest did not create a report; test process may not have initialized.'
+            $env:AMNEZIA_XRAY_LIBRARY = $dll.FullName
+            $startupLog = Join-Path $reportDir 'DomainRoutingStartup.txt'
+            $probe = Start-Process -FilePath $bin.FullName -WorkingDirectory $reportDir -ArgumentList @('-functions','-o',"$startupLog,txt") -PassThru
+            if (!$probe.WaitForExit(15000)) {
+              Stop-Process -Id $probe.Id -Force
+              Write-Warning 'QtTest startup probe timed out'
+            } else {
+              $probe.Refresh()
+              Write-Host "QtTest startup probe exit code: $($probe.ExitCode)"
+            }
+            if (Test-Path -LiteralPath $startupLog) { Get-Content -LiteralPath $startupLog | Out-Host }
+            if (Get-Command dumpbin -ErrorAction SilentlyContinue) {
+              dumpbin /dependents $bin.FullName | Out-Host
+              dumpbin /dependents $dll.FullName | Out-Host
+            }
+          }
+          if ($testExit -ne 0) { exit $testExit }
+          if (!(Test-Path -LiteralPath $xml)) { throw 'Missing explicit QtTest XML report' }
+          [xml]$results = Get-Content -LiteralPath $xml -Raw
+          $live = @($results.TestCase.TestFunction | Where-Object name -eq 'liveRouting')
+          $tun = @($results.TestCase.TestFunction | Where-Object name -eq 'tunConfigAccepted')
+          if ($live.Count -ne 1 -or @($live[0].Incident | Where-Object type -eq 'pass').Count -ne 12 -or
+              $tun.Count -ne 1 -or @($tun[0].Incident | Where-Object type -eq 'pass').Count -ne 1 -or
+              @($results.SelectNodes('//Incident[@type="fail"] | //Message[@type="skip"] | //Incident[@type="skip"]')).Count -ne 0) {
+            throw 'Live domain routing or TUN configuration did not explicitly pass all expected cases'
+          }
+          Write-Host 'Verified 12 actual loopback live-routing cases and TUN configuration; no skipped test accepted.'
       - name: Package unsigned Windows x64 test installer
         if: needs.audit.outputs.package == 'true'
         working-directory: candidate
