@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-11-rc3-managed-ru-sync
+request=2026-12-11-rc3-workflow-regex-fix
