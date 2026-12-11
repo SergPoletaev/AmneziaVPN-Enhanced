@@ -18,7 +18,7 @@ int main(int argc, char **argv)
     bool ok = false;
     const int count = args.at(2).toInt(&ok);
     const QHostAddress gw(args.at(3));
-    if (!ok || (count != 1000 && count != 10000) ||
+    if (!ok || (count != 1000 && count != 10000 && count != 50000) ||
         (phase != "add" && phase != "delete") ||
         gw.protocol() != QAbstractSocket::IPv4Protocol || gw.isNull() ||
         gw.isInSubnet(QHostAddress("198.18.0.0"), 15)) return 2;

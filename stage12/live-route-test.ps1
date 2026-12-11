@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$Report,
-    [Parameter(Mandatory)][string]$WorkingDirectory
+    [Parameter(Mandatory)][string]$WorkingDirectory,
+    [switch]$Large
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -70,7 +71,8 @@ function Invoke-Probe([string]$phase,[int]$count) {
     }
     return $result
 }
-foreach($count in @(1000,10000)) {
+$counts=if($Large){@(1000,10000,50000)}else{@(1000,10000)}
+foreach($count in $counts) {
     $row=[ordered]@{requested=$count; added=$null; routes_after_add=$null; deleted=$null; routes_after_delete=$null; passed=$false}
     $results+= $row
     try {
@@ -92,4 +94,4 @@ foreach($count in @(1000,10000)) {
     }
     if(!$row.passed){throw "Live Windows route regression failed at $count routes; see RPC stdout/stderr and table counts"}
 }
-Write-Host 'Real IPC and Windows route table checks passed: 1000 and 10000 routes; no VPN tunnel or traffic was exercised.'
+Write-Host ('Real IPC and Windows route table checks passed: '+($counts -join ', ')+' routes; no VPN tunnel or traffic was exercised.')

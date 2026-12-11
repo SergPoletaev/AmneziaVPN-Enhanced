@@ -1,4 +1,4 @@
-name: Enhanced Windows candidate
+name: Vopren Windows candidate
 on:
   push:
     branches: [main]
@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify RC8 public production profile
         if: steps.mode.outputs.package == 'true'
@@ -103,6 +103,9 @@ jobs:
           node stage9/test-guard.cjs candidate
           python3 stage12/integrate.py candidate
           python3 stage14/integrate.py candidate
+          python3 stage19/integrate_palette.py candidate
+          python3 stage21/integrate_brand.py candidate
+          python3 stage22/integrate.py candidate
   compile:
     needs: audit
     if: needs.audit.outputs.compile == 'true'
@@ -170,6 +173,12 @@ jobs:
           python stage12/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python stage14/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python stage19/integrate_palette.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python stage21/integrate_brand.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python stage22/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Print source integration report
         shell: pwsh
@@ -292,8 +301,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc8_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC8 - TEST VM ONLY"
+          $name = 'Vopren_1.0.0-rc9_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=Vopren RC9 - TEST VM ONLY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -311,7 +320,7 @@ jobs:
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
           python -c "import subprocess, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','diff','--binary','c71e65d9cd04cbfcd58de4f3df22d63808996c63','HEAD']))" "$out/source-changes.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item ../docs/windows-test-candidate.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../stage22/README.md "$out/READ-ME-FIRST.md"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
           Copy-Item ../stage16/production-public-profile.json "$out/production-public-profile.json"
       - name: Upload only the test installer and evidence
@@ -319,7 +328,7 @@ jobs:
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: Enhanced-5.1.1.10-rc8-Windows-x64-VM-ONLY
+          name: Vopren-1.0.0-rc9-Windows-x64-VM-ONLY
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -375,21 +384,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download exact RC8 artifact from this run
+      - name: Download exact RC9 artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: Enhanced-5.1.1.10-rc8-Windows-x64-VM-ONLY
+          name: Vopren-1.0.0-rc9-Windows-x64-VM-ONLY
           path: candidate-package
       - name: Check installer lifecycle on independent clean runner
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc8 -Extended -LiveRoutes
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc9 -Extended -LiveRoutes
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC8-installer-smoke-evidence
+          name: RC9-installer-smoke-evidence
           path: smoke-evidence/
           if-no-files-found: warn
           retention-days: 7
