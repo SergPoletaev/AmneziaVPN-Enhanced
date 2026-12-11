@@ -16,8 +16,13 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m py_compile stage9/harden_installer.py
-      - run: node stage9/test-guard.cjs
+      - run: |
+          python3 prepare.py --dest candidate --report integration-report
+          python3 stage3/prepare_package.py candidate
+          python3 stage9/harden_installer.py candidate
+          node stage9/test-guard.cjs candidate
   rc4-clean:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:

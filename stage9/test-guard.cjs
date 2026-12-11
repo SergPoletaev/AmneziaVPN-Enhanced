@@ -30,4 +30,32 @@ for (const opts of [
 ]) assert.throws(() => run(opts), /ENHANCED_PREFLIGHT_BLOCKED/);
 run({checkTarget:false, files:["C:/Program Files/AmneziaVPN"]});
 assert.throws(() => run({checkTarget:false,files:["C:/Program Files/AmneziaVPN/AmneziaVPN.exe"]}), /ENHANCED_PREFLIGHT_BLOCKED/);
-console.log("12 negative and 2 positive preflight scenarios passed");
+console.log("11 negative and 2 positive preflight scenarios passed");
+
+if (process.argv[2]) {
+    const root = process.argv[2];
+    const control = fs.readFileSync(path.join(root, "deploy/installer/qif/controlscript.js"), "utf8");
+    const comp = fs.readFileSync(path.join(root, "deploy/installer/qif/componentscript.js"), "utf8");
+    const start = fs.readFileSync(path.join(root, "deploy/data/windows/post_install.cmd"), "utf8");
+    const undo = fs.readFileSync(path.join(root, "deploy/data/windows/post_uninstall.cmd"), "utf8");
+    assert.ok(control.includes("if (!runningOnWindows() && appInstalled())"));
+    assert.ok(!comp.includes('["sc", "create"'));
+    assert.ok(!start.includes("taskkill"));
+    assert.ok(!undo.includes("taskkill"));
+    assert.ok(undo.includes("$owner -cne $token"));
+    assert.ok(undo.includes("$svc.PathName.Trim"));
+    for (const src of [control, comp]) new vm.Script(src);
+    for (const blocked of ["AmneziaVPN-service", "AmneziaWGTunnel$AmneziaVPN"]) {
+        let operations = 0;
+        const ctx = {installer: {
+            value(k) { return k === "RootDir" ? "C:/" : "C:/Program Files/AmneziaVPN"; },
+            fileExists() { return false; },
+            execute(exe, args) { return exe === "sc.exe" ? ["", args[1] === blocked ? 0 : 1060] : ["INFO: no tasks", 0]; }
+        }, component: {createOperations() { operations++; }}, systemInfo:{kernelType:"winnt"}};
+        vm.createContext(ctx);
+        vm.runInContext(comp,ctx);
+        assert.throws(() => ctx.Component.prototype.createOperations(), /ENHANCED_PREFLIGHT_BLOCKED/);
+        assert.equal(operations, 0);
+    }
+    console.log("Integrated installer scripts parsed; both foreign service sentinels blocked before component.createOperations()");
+}

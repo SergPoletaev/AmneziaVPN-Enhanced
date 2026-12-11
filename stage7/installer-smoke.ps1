@@ -111,10 +111,16 @@ try {
     $negativeLog = (Get-Content -Raw -LiteralPath (Join-Path $evidence 'blocked-install.stdout.txt')) + (Get-Content -Raw -LiteralPath (Join-Path $evidence 'blocked-install.stderr.txt'))
     if (!$after -or $after.PathName -ne $before.PathName -or $after.StartMode -ne 'Disabled' -or
         (Test-Path -LiteralPath $client) -or (Test-Path -LiteralPath $serviceExe) -or
-        (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'enhanced\.blocked|installation blocked|existing installation will not be removed') {
+        (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'ENHANCED_PREFLIGHT_BLOCKED:|enhanced\.blocked|installation blocked|existing installation will not be removed') {
         throw 'Existing-service guard was not conclusively observed'
     }
-    $report.guard_script_error = ($negativeLog -match 'TypeError|Exception while loading the component script')
+    $expectedRefusal = ($CandidateVersion -eq 'rc5' -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
+    $report.guard_script_error = ($negativeLog -match 'TypeError|ReferenceError|SyntaxError' -or
+        (!$expectedRefusal -and $negativeLog -match 'Exception while loading the component script'))
+    if ($CandidateVersion -eq 'rc5' -and (!$expectedRefusal -or
+        $negativeLog -match '(?im)\b(?:perform|undo|backup)\s+(?:AmneziaVPN\s+)?operation[:=]|CreateService SUCCESS|Installation finished!|post_uninstall\.cmd')) {
+        throw 'RC5 guard did not refuse before all installation operations'
+    }
     $report.existing_service_guard = (!$report.guard_script_error -and $negative -ne 0)
     $report.blocked_install_exit = $negative
     Save-Report
@@ -245,3 +251,7 @@ try {
     Save-Report
     $report | ConvertTo-Json -Depth 5 | Out-Host
 }
+# sc queryex after a successful purge returns 1060; do not leak that native exit
+# status into the GitHub PowerShell wrapper. Exceptions above still fail the job.
+exit 0
+
