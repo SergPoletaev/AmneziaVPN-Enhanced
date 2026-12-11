@@ -1,10 +1,10 @@
 # Consolidated release gates / Укрупнённый план выпуска
 
-## Текущая точка: RC5
+## Текущая точка: RC6
 
-RC5 [48777088292](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48777088292) passed all three CI jobs and the basic runtime smoke. The [extended validation](rc5-extended-validation.md) confirmed IPC and synthetic settings preservation but found a refusal-log write into a pre-existing directory. A source correction is staged for the next package; unchanged RC5 retains this limitation. Network, complete UI, Premium and real migration remain unverified. Do not request a new build merely for documentation.
+RC6 [build 48800996082](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48800996082) and [runtime 48806383473](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48806383473) passed compilation, eight regression suites, synthetic repository backup roundtrip and full extended runtime gate on the same installer. Strict directory preservation including existing log passed. Real IPC route tests verified 1,000 and 10,000 routes added/deleted, no residual routes. RPC timings: add 171/1747 ms, delete 228/1672 ms. Actual tunnel, full UI, Premium, migration and comparative 50k live test remain unverified. Local test kit is in stage13; use the same RC6 binary, no new build. Do not request a new build merely for documentation.
 
-## Блок A — единый функциональный кандидат RC5
+## Блок A — единый функциональный кандидат RC5/RC6
 
 Объединяет прежние сетевой этап, Premium, интерфейс и подготовку миграции. Сначала исследуем и проверяем уже собранный RC4; затем объединяем необходимые изменения в одну версию. Не назначаем отдельные RC каждому исправлению.
 
@@ -20,11 +20,11 @@ RC5 [48777088292](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/ru
 | Premium | Подключение с легитимно выданным отдельным AWG-конфигом на тестовом стенде; отдельно проверить доступность официальной публичной конфигурации API. Работа AWG не доказывает поддержку ключа подписки, выбора локаций или продления. Не извлекать закрытые параметры, не подменять серверы и не обходить авторизацию |
 | Миграция | Проект переноса пользовательских настроек и отката на официальную версию, без передачи приватных ключей или токенов в CI; испытание в отдельной VM с контрольной точкой |
 
-**Выход блока A:** единый RC5 для полноценного функционального тестирования на отдельной Windows-машине. Обязательные системные и сетевые проверки должны пройти до утверждения кандидата. Если нет авторизованного тестового сервера или официальной конфигурации Premium, помечаем блокировку, а не обещаем совместимость. Одна новая полная сборка в штатном сценарии; повтор при реальном блокирующем дефекте допустим. Не устанавливать RC поверх рабочего официального клиента.
+**Выход блока A:** единый RC6 для полноценного функционального тестирования на отдельной Windows-машине. Обязательные системные и сетевые проверки должны пройти до утверждения кандидата. Если нет авторизованного тестового сервера или официальной конфигурации Premium, помечаем блокировку, а не обещаем совместимость. Одна новая полная сборка в штатном сценарии; повтор при реальном блокирующем дефекте допустим. Не устанавливать RC поверх рабочего официального клиента.
 
 ## Блок B — release gate 1.0.0
 
-Используем RC5 для заключительной проверки; не меняем проверенный бинарник без причины. При изменении исходников или установщика повторяем затронутые проверки и выпускной smoke.
+Используем RC6 для заключительной проверки; не меняем проверенный бинарник без причины. При изменении исходников или установщика повторяем затронутые проверки и выпускной smoke.
 
 - Реальный тест миграции и обратного перехода на официальную версию с сохранением доступных пользовательских данных; проверка нештатного прерывания и восстановления.
 - Проверка идентичности сервисов, каталогов, обновлений и подписи; никаких молчаливых автоматических замен официального клиента. Неподписанный установщик явно маркируется; доверенная подпись требует законно доступного сертификата.

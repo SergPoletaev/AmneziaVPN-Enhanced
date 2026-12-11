@@ -1,0 +1,33 @@
+name: RC6 local test kit (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc6-test-kit-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test offline helpers in Windows PowerShell
+        shell: powershell
+        run: |
+          ./stage13/test-evidence.ps1
+          ./stage11/test-backup-check.ps1
+      - name: Assemble local test kit
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path kit -Force | Out-Null
+          Copy-Item stage13/RC6-Test-Assistant.ps1,stage13/RC6-Test-Assistant.cmd,stage13/network-evidence.ps1,stage13/README-RU.md,stage11/backup-check.ps1 -Destination kit
+          Copy-Item LICENSE -Destination kit/LICENSE.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RC6-Local-Test-Kit
+          path: kit/
+          if-no-files-found: error
+          retention-days: 7
