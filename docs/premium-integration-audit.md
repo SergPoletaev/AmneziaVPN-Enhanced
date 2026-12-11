@@ -1,0 +1,16 @@
+# Premium integration audit (RC7)
+
+## Findings
+
+- Pinned upstream domain source: https://github.com/amnezia-vpn/amnezia-client/tree/8b7ac179191fbc282664557bcf0b4fc89ea53b51 . Client CMake takes PROD_AGW_PUBLIC_KEY, PROD_S3_ENDPOINT, FALLBACK_S3_ENDPOINT, DEV_AGW_PUBLIC_KEY, DEV_AGW_ENDPOINT, DEV_S3_ENDPOINT, FREE_V2_ENDPOINT and PREM_V1_ENDPOINT from the environment. GatewayController passes the trust material and endpoints to libagw. Missing key results in ApiMissingAgwPublicKey. The modern subscription UI, controller, and protocol conversion already exist. No replacement of authentication or transport is needed when legitimate build configuration is available.
+- https://github.com/mceblvn/amnezia-client-cli-ext/blob/cli-5x/README.md documents a gitignored deploy/.cli-env and says missing configuration prevents Premium API calls. Its release support is a claim by the author, not verified on our machine. It is not a publicly documented source of the configuration.
+- https://github.com/amnezia-vpn-community/AmneziaVPN/blob/dev/.github/workflows/win-build.yml explicitly takes the same settings from GitHub secrets. No verified public values found there. Upstream https://github.com/amnezia-vpn/amnezia-client/issues/2563 records one service-only replacement workaround; it does not establish that the full independent GUI supports subscriptions.
+- A server public key, API endpoint and a subscriber credential are distinct. No conclusion that a particular fork author requested authorization; no evidence that an independent build is prohibited. Equally, no verified public production gateway profile was located in the compared sources. Do not distribute unknown configuration or substitute a third-party endpoint.
+
+## Actual source correction
+
+QString::contains(empty) returns true. In configTypeFromJson, an empty legacy Premium/Free endpoint could falsely classify a Telegram-source config as legacy Premium before reaching modern service_type handling. Stage14 adds nonempty checks and preserves the original fallthrough/classification logic. Explicit tests cover empty endpoints and modern Premium, Free and ExternalPremium classification. The 15 existing offline gateway tests additionally exercise compressed gateway responses, AWG range strings, private-key substitution using synthetic data, service metadata, update-in-place, credentials preservation, user names, expiry flags and rejection of malformed responses. No live test is selected; no subscriber credentials are needed or used.
+
+## Next decision
+
+Full Premium still requires real production gateway configuration plus a legitimate subscription and live verification. Original CMake already supports legitimate externally supplied build settings; a new runtime configuration subsystem would not magically supply them. RC7 public artifact remains an unsigned clean-VM-only candidate with no production profile; the metadata continues to say premium_verified=false. Do not call it a fully Premium-capable release. The official-client/service-only option is partial: many Enhanced changes reside in client UI, repository, and connection code, so service replacement cannot reproduce all Enhanced features. Preserve the exact RC6 artifact and its passed runtime evidence. No stable release without the remaining gates.

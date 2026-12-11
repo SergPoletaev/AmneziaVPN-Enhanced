@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-11-rc6-correct-msvc-test-output-paths
+request=2026-12-11-rc7-subscription-classification-and-offline-gateway-gate
