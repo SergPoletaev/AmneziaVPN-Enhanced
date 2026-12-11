@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify pinned source integration
         run: |
@@ -74,11 +74,14 @@ jobs:
       - name: Integrate bulk list optimization
         if: steps.mode.outputs.bulk == 'true'
         run: python3 stage4/integrate.py candidate
+      - name: Integrate Russian database manager
+        if: steps.mode.outputs.domain == 'true' && steps.mode.outputs.bulk == 'true'
+        run: python3 stage5/integrate.py candidate
       - name: Install Qt for isolated bulk tests
-        if: steps.mode.outputs.bulk == 'true' && steps.mode.outputs.compile == 'false'
+        if: steps.mode.outputs.bulk == 'true'
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qt6-base-dev
       - name: Compile and run isolated bulk tests
-        if: steps.mode.outputs.bulk == 'true' && steps.mode.outputs.compile == 'false'
+        if: steps.mode.outputs.bulk == 'true'
         run: |
           cmake -S candidate/client/tests/enhancedBulk -B bulk-build -DCMAKE_BUILD_TYPE=Release
           cmake --build bulk-build --parallel 2
@@ -122,6 +125,12 @@ jobs:
         shell: pwsh
         run: |
           python stage4/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Integrate Russian database manager
+        if: needs.audit.outputs.domain == 'true' && needs.audit.outputs.bulk == 'true'
+        shell: pwsh
+        run: |
+          python stage5/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Apply test installer guard
         if: needs.audit.outputs.package == 'true'
@@ -215,6 +224,13 @@ jobs:
         run: |
           ctest --test-dir deploy/build/client/tests -C Release -R '^EnhancedBulkSitesTest$' --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Russian database regression tests
+        if: needs.audit.outputs.domain == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          ctest --test-dir deploy/build/client/tests -C Release -R '^EnhancedRuDatabaseTest$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run all domain routing test suites
         if: needs.audit.outputs.domain == 'true'
         working-directory: candidate
@@ -237,8 +253,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc1_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC1 - TEST VM ONLY"
+          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc2_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC2 - TEST VM ONLY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -259,7 +275,7 @@ jobs:
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: Enhanced-5.1.1.10-rc1-Windows-x64-VM-ONLY
+          name: Enhanced-5.1.1.10-rc2-Windows-x64-VM-ONLY
           path: package-output/
           if-no-files-found: error
           retention-days: 7

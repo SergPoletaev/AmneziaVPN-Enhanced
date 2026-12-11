@@ -1,0 +1,23 @@
+{
+  "PageSettingsSplitTunneling": {
+    "Russian databases": "Российские базы",
+    "Refresh database cache daily": "Ежедневно обновлять кэш базы",
+    "Downloads only; does not change routing rules.": "Только загрузка; правила маршрутизации не меняются.",
+    "Download Russian domains": "Загрузить российские домены",
+    "Download compact IPv4 database": "Загрузить компактную базу IPv4",
+    "Download full IPv4 database": "Загрузить полную базу IPv4",
+    "Preview and merge cached database": "Проверить и добавить базу",
+    "Merge Russian database?": "Добавить российскую базу?"
+  },
+  "IpSplitTunnelingUiController": {
+    "Cached: %1 rules; %2": "В кэше: %1 правил; %2",
+    "No validated database in cache": "Нет проверенной базы в кэше",
+    "Downloading database...": "Загрузка базы…",
+    "; filtered: %1": "; отфильтровано: %1",
+    "; refresh failed, previous cache retained": "; ошибка обновления, прежняя база сохранена",
+    "Disconnect VPN, select Directly, and enable dynamic domains for the domain database.": "Отключите VPN, выберите «Напрямую», а для доменной базы включите динамические домены.",
+    "Database: %1; rules: %2; new: %3. Existing rules remain. Listed destinations may bypass VPN after reconnecting. Only merge if you trust this source.": "База: %1; правил: %2; новых: %3. Текущие правила сохранятся. После подключения указанные адреса могут идти мимо VPN. Добавляйте только если доверяете источнику.",
+    "Database or connection state changed. Preview again.": "База или состояние подключения изменились. Повторите проверку.",
+    "Database merged. Existing rules were retained.": "База добавлена. Текущие правила сохранены."
+  }
+}

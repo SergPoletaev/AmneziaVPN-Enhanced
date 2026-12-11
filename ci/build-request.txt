@@ -1,2 +1,2 @@
-mode=bulk-audit
-request=2026-12-11-stage4-bulk-import
+mode=package
+request=2026-12-11-rc2-native-ru-database
