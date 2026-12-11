@@ -1,0 +1,40 @@
+name: RC8 offline assistant validation (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc8-assistant-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse scripts and validate using Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in Get-ChildItem stage18 -Filter *.ps1){
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          & ./stage18/Test-Assistant.ps1
+      - name: Package offline assistant
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path assistant-package | Out-Null
+          foreach($name in @('START.cmd','RESTORE-ORIGINAL.cmd','Common.ps1','Assistant.ps1','Restore-Original.ps1','README-RU.txt')){
+            Copy-Item -LiteralPath (Join-Path stage18 $name) -Destination assistant-package
+          }
+          Get-ChildItem assistant-package -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content assistant-package/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RC8-Offline-Test-Assistant
+          path: assistant-package/
+          if-no-files-found: error
+          retention-days: 7
