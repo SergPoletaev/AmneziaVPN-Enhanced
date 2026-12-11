@@ -272,15 +272,6 @@ jobs:
           }
           ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test$' --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run synthetic real-repository backup roundtrip
-        if: needs.audit.outputs.package == 'true'
-        working-directory: candidate
-        shell: pwsh
-        run: |
-          $test = @(Get-ChildItem -LiteralPath deploy/build/client/tests -Filter test_backup_export_import.exe -Recurse -File)
-          if ($test.Count -ne 1) { throw 'Expected one backup test binary' }
-          & $test[0].FullName enhancedManagedRoundtrip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package unsigned Windows x64 test installer
         if: needs.audit.outputs.package == 'true'
         working-directory: candidate
@@ -302,10 +293,9 @@ jobs:
           $candidateTree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; premium_verified = $false; runtime_verified = $false; release_approved = $false }
-          $probe = @(Get-ChildItem -LiteralPath deploy/build/client/tests -Filter enhanced_live_routes.exe -Recurse -File)
-          if ($probe.Count -ne 1) { throw 'Expected one CI route probe binary' }
-          $info.ci_probe_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $probe[0].FullName).Hash.ToLowerInvariant()
-          Copy-Item -LiteralPath $probe[0].FullName -Destination "$out/enhanced_live_routes.exe"
+          $probe = Get-Item -LiteralPath deploy/build/client/Release/enhanced_live_routes.exe -ErrorAction Stop
+          $info.ci_probe_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $probe.FullName).Hash.ToLowerInvariant()
+          Copy-Item -LiteralPath $probe.FullName -Destination "$out/enhanced_live_routes.exe"
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
           python -c "import subprocess, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','diff','--binary','c71e65d9cd04cbfcd58de4f3df22d63808996c63','HEAD']))" "$out/source-changes.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -321,6 +311,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      # Keep the compiled package if a newly introduced test fails. It is
+      # still an unapproved candidate; the independent smoke requires success.
+      - name: Run synthetic real-repository backup roundtrip
+        if: needs.audit.outputs.package == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $test = Get-Item -LiteralPath deploy/build/client/Release/test_backup_export_import.exe -ErrorAction Stop
+          $report = Join-Path $env:RUNNER_TEMP 'enhanced-backup-roundtrip.txt'
+          $xml = Join-Path $env:RUNNER_TEMP 'enhanced-backup-roundtrip.xml'
+          $p = Start-Process -FilePath $test.FullName -WorkingDirectory $test.DirectoryName -ArgumentList @('enhancedManagedRoundtrip', '-o', "$report,txt", '-o', "$xml,xml") -PassThru
+          if (!$p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw 'Backup test timed out' }
+          $p.Refresh()
+          if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Out-Host }
+          if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $xml)) { throw "Backup roundtrip failed, exit $($p.ExitCode)" }
+          [xml]$results = Get-Content -LiteralPath $xml -Raw
+          $function = @($results.TestCase.TestFunction | Where-Object name -eq 'enhancedManagedRoundtrip')
+          if ($function.Count -ne 1 -or @($function[0].Incident | Where-Object type -eq 'pass').Count -ne 1 -or
+              @($function[0].Incident | Where-Object type -ne 'pass').Count -ne 0) {
+            throw 'Backup roundtrip did not report an explicit PASS'
+          }
       - name: Print diagnostics without artifact storage
         if: failure()
         shell: pwsh
