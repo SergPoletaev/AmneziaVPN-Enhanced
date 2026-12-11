@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-12-vopren-rc9-routing-mode-epoch-large-route-consolidated
+request=2026-12-12-vopren-rc10-consolidated-brand-bulk-translation

@@ -58,6 +58,7 @@ def main(root):
     s=s.replace('DISPLAY_NAME "Uninstall AmneziaVPN"','DISPLAY_NAME "Удаление VoPreN"')
     # Explicit package display name without altering component IDs.
     s=s.replace("set(CPACK_PACKAGE_VENDOR", 'set(CPACK_PACKAGE_NAME VoPreN)\nset(CPACK_PACKAGE_VENDOR',1)
+    s=s.replace('cpack_ifw_configure_component(AmneziaVPN\n', 'cpack_ifw_configure_component(AmneziaVPN\n    DISPLAY_NAME VoPreN\n',1)
     changes[p]=s
     p=Q+"PageSettings.qml"
     cut(p,"            ListItemType {\n                Layout.fillWidth: true\n                Layout.leftMargin: 16\n                Layout.rightMargin: 16\n\n                visible: GC.isDesktop()\n\n                text: qsTr(\"Close application\")","            Item {\n                Layout.preferredHeight: 24")
@@ -284,6 +285,118 @@ void IpSplitTunnelingUiController::removeSiteByName(const QString &hostname)""")
             id: addImportedSitesButton""")
     rep(S,"        placeholderText: qsTr(\"website or IP\")",
         """        placeholderText: root.selectedCount > 0 ? qsTr("Selected: %1").arg(root.selectedCount) : qsTr("website or IP")""")
+    # Additional visible strings identified by the Stage24 source inventory.
+    # Technical format identifiers and actual third-party provider names remain.
+    extra = {
+        "PageSettingsApiNativeConfigs": {
+            "Save AmneziaVPN config": ("Save VPN configuration", "Сохранить конфигурацию VPN"),
+        },
+        "PageSettingsApiSubscriptionKey": {
+            "Save AmneziaVPN config": ("Save VPN configuration", "Сохранить конфигурацию VPN"),
+            "To read the QR code in the Amnezia app, tap + in the main menu → 'QR code'":
+                ("To read the QR code in VoPreN, tap + in the main menu → 'QR code'", "Для считывания QR-кода в VoPreN нажмите «+» в главном меню и выберите «QR-код»."),
+        },
+        "PageShare": {
+            "Save AmneziaVPN config": ("Save VPN configuration", "Сохранить конфигурацию VPN"),
+            "For the AmneziaVPN app": ("VoPreN / compatible VPN client (.vpn)", "VoPreN / совместимый VPN-клиент (.vpn)"),
+        },
+        "PageShareConnection": {
+            "Save AmneziaVPN config": ("Save VPN configuration", "Сохранить конфигурацию VPN"),
+            "To read the QR code in the Amnezia app, tap + in the main menu → 'QR code'":
+                ("To read the QR code in VoPreN, tap + in the main menu → 'QR code'", "Для считывания QR-кода в VoPreN нажмите «+» в главном меню и выберите «QR-код»."),
+        },
+        "PageSetupWizardConfigSource": {
+            "Configure Amnezia VPN on your own server": ("Configure VPN on your own server", "Настройте VPN на собственном сервере"),
+            "Site Amnezia": ("Upstream project website", "Сайт исходного проекта"),
+        },
+        "PageSetupWizardInstalling": {
+            "Amnezia has detected that your server is currently ": ("VoPreN has detected that your server is currently ", "VoPreN обнаружил, что ваш сервер сейчас "),
+            "busy installing other software. Amnezia installation ": ("busy installing other software. VPN installation ", "занят установкой другого ПО. Установка VPN "),
+        },
+    }
+    for ctx, pairs in extra.items():
+        path = Q+ctx+".qml"
+        for old,(new,ru) in pairs.items():
+            rep(path, 'qsTr("'+old+'")', 'qsTr("'+new+'")')
+    for ctx in ("PageShare","PageShareConnection"):
+        path=Q+ctx+".qml"
+        changes[path]=read(path).replace('"amnezia_config"','"vopren_config"').replace('"amnezia_for_', '"vopren_for_')
+    # Show a separate compact selection bar; avoid an oversized 12-item
+    # popup on the narrow Windows window. Menu operations remain available.
+    rep(S, '            SegmentedControlType {\n                id: modeSelector', '''            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                CheckBox {
+                    text: qsTr("Select entire list")
+                    enabled: root.pageEnabled
+                    checked: root.allSitesSelected
+                    onClicked: {
+                        if (checked) root.selectAllSites()
+                        else root.clearSelection()
+                        checked = Qt.binding(function() { return root.allSitesSelected })
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                BodyTextType {
+                    text: qsTr("Selected: %1").arg(root.selectedCount)
+                    color: AmneziaStyle.color.textSecondary
+                }
+            }
+
+            SegmentedControlType {
+                id: modeSelector''')
+    rep(S,"    property int selectedCount: 0","    property int selectedCount: 0\n    property bool allSitesSelected: false")
+    rep(S,"        selectionRevision++\n    }\n    function clearSelection()", "        allSitesSelected = false\n        selectionRevision++\n    }\n    function clearSelection()")
+    rep(S,"        selectedCount = 0\n        selectionRevision++", "        selectedCount = 0\n        allSitesSelected = false\n        selectionRevision++")
+    rep(S,"        selectedCount = names.length\n        selectionRevision++", "        selectedCount = names.length\n        allSitesSelected = names.length > 0\n        selectionRevision++")
+    rep(S,'        placeholderText: root.selectedCount > 0 ? qsTr("Selected: %1").arg(root.selectedCount) : qsTr("website or IP")','        placeholderText: qsTr("website or IP")')
+    # Refresh the cached initial status once on page entry, after translator
+    # setup. Do not perform network requests or discard an active download.
+    rep(U+".h","    QStringList currentSiteNames() const;", "    QStringList currentSiteNames() const;\n    void refreshInitialRuStatus();")
+    rep(U+".cpp","QStringList IpSplitTunnelingUiController::currentSiteNames() const",
+        """void IpSplitTunnelingUiController::refreshInitialRuStatus()
+{
+    if (!m_ruBusy && m_ruStatus == QStringLiteral("No validated database in cache"))
+        updateRuStatus();
+}
+
+QStringList IpSplitTunnelingUiController::currentSiteNames() const""")
+    rep(S,"    Component.onCompleted: {","    Component.onCompleted: {\n        IpSplitTunnelingController.refreshInitialRuStatus()")
+    # Automatic synchronization follows the selected routing mode, not the
+    # list that happened to be opened last. Never activate it automatically.
+    p=U+".cpp"
+    s=read(p)
+    s,n=re.subn(r'm_ipSplitTunnelingController->getRouteMode\(\)(?= [!=]= amnezia::RouteMode::VpnAllExceptSites)', 'm_ipSplitTunnelingController->activeRouteMode()', s)
+    if n < 3: raise RuntimeError("Managed database mode anchors")
+    changes[p]=s
+    # Real QML fixture: check list selection, clear, and mode separation.
+    p="client/tests/domainRouting/testDomainRoutingQml.cpp"
+    rep(p,"    property int activeRouteMode: 2","""    property int activeRouteMode: 2
+    function refreshInitialRuStatus() {}
+    function currentSiteNames() { return ["one.example", "two.example", "three.example"] }
+    function editSelectedSites(keys, expectedMode, action) {
+        return expectedMode === routeMode && keys.length > 0
+    }""")
+    rep(p,'    QObject *toggle = page->findChild<QObject *>(QStringLiteral("domainRoutingSwitch"));',
+        '''    QVERIFY(QMetaObject::invokeMethod(page.data(), "selectAllSites"));
+    QCOMPARE(page->property("selectedCount").toInt(), 3);
+    QCOMPARE(controller->property("activeRouteMode").toInt(), 2);
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "clearSelection"));
+    QCOMPARE(page->property("selectedCount").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "toggleSelected", Q_ARG(QVariant, QVariant(QStringLiteral("one.example")))));
+    QCOMPARE(page->property("selectedCount").toInt(), 1);
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "toggleSelected", Q_ARG(QVariant, QVariant(QStringLiteral("one.example")))));
+    QCOMPARE(page->property("selectedCount").toInt(), 0);
+    QObject *toggle = page->findChild<QObject *>(QStringLiteral("domainRoutingSwitch"));''')
+    # Verify each copied IP is retained before deleting any source entry.
+    rep(C+".cpp", "        for (auto it = selected.cbegin(); it != selected.cend(); ++it)\n            if (!written.contains(it.key())) return false;",
+        """        for (auto it = selected.cbegin(); it != selected.cend(); ++it) {
+            if (!written.contains(it.key())) return false;
+            const auto retained = SecureAppSettingsRepository::siteIpList(written.value(it.key()));
+            for (const auto &ip : it.value())
+                if (!retained.contains(ip)) return false;
+        }""")
     # Explicit translation dictionary; update existing unfinished entries too,
     # rather than creating duplicate TS entries.
     messages={
@@ -305,6 +418,8 @@ void IpSplitTunnelingUiController::removeSiteByName(const QString &hostname)""")
             "VoPreN releases":"Релизы VoPreN","Manual update check":"Ручная проверка обновлений"},
         "NotificationHandler":{"VoPreN notification":"Уведомление VoPreN"},
     }
+    for ctx,pairs in extra.items():
+        messages.setdefault(ctx,{}).update({new:ru for new,ru in pairs.values()})
     ts=read(TS).replace("Vopren","VoPreN")
     tree=ET.fromstring(ts)
     contexts={c.findtext("name"):c for c in tree.findall("context")}
