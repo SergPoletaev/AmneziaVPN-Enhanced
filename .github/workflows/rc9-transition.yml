@@ -1,0 +1,67 @@
+name: Vopren RC9 migration and offline assistant (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc9-transition-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse scripts and validate using Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in Get-ChildItem stage23 -Filter *.ps1){
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          & ./stage23/Test-Assistant.ps1
+      - name: Package offline assistant
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path assistant-package | Out-Null
+          foreach($name in @('START.cmd','RESTORE-RC8.cmd','Common.ps1','Assistant.ps1','Restore-RC8.ps1','README-RU.txt')){
+            Copy-Item -LiteralPath (Join-Path stage23 $name) -Destination assistant-package
+          }
+          Get-ChildItem assistant-package -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content assistant-package/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Vopren-RC9-Offline-Assistant
+          path: assistant-package/
+          if-no-files-found: error
+          retention-days: 7
+  rehearsal:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Enhanced-5.1.1.10-rc8-Windows-x64-VM-ONLY
+          path: rollback-package
+          run-id: 48846952936
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Vopren-1.0.0-rc9-Windows-x64-VM-ONLY
+          path: candidate-package
+          run-id: 48881864668
+          github-token: ${{ github.token }}
+      - name: Rehearse RC8 to RC9 and rollback
+        shell: pwsh
+        run: ./stage23/migration-rehearsal.ps1 -OriginalInstaller ./rollback-package/AmneziaVPN-Enhanced_5.1.1.10-rc8_WINDOWS-X64_VM-ONLY.exe -ArtifactDir ./candidate-package -EvidenceDir ./migration-evidence
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: RC9-migration-evidence
+          path: migration-evidence/
+          retention-days: 7
