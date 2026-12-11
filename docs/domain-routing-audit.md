@@ -1,6 +1,6 @@
 # Domain routing: integration decision and acceptance gates
 
-Status: preliminary source audit, not implemented. Do not merge or publish an installer until the native routing baseline compiles and passes tests.
+Status: optional PR 3383 integration and TLD parser tests passed Windows CI [48667560142](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48667560142). Runtime acceptance remains open. Only a clean-VM test installer may be built; no stable release or production installation.
 
 ## Pinned alternatives
 

@@ -13,4 +13,4 @@ Run [48647439261](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/ru
 
 ## Limits
 
-The previous run did not reach client/service compilation; the new source and recipe integration still require CI confirmation. No installer or real VPN runtime test yet, and Premium compatibility remains unverified.
+Subsequent runs 48656645206 and 48667560142 passed Windows compilation. The latter saved the Conan archive and passed all five selected test suites. No installer or real VPN runtime test yet, and Premium compatibility remains unverified.

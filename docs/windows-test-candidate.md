@@ -1,0 +1,22 @@
+# Enhanced RC1 — Windows x64 — TEST VM ONLY
+
+**Not an official AmneziaVPN release. Unsigned. Do not install on your working PC or over an existing VPN client.** No production Premium endpoints or keys were supplied. This is a packaging and runtime-test candidate, not a stable release.
+
+The native routing fixes and optional domain engine passed CI run [48667560142](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48667560142): LocalSocketController and four domain test suites. The packaging run must independently pass the same gates. No real network routing, service install, uninstall, or Premium test has been performed.
+
+## Test procedure
+
+1. Use a clean disposable Windows x64 VM with a checkpoint and network access. Verify the SHA-256 in SHA256SUMS.txt. Do not disable Windows security controls to force installation.
+2. Install only in the clean VM; verify the new guard, then start the client and service. Check that they launch, stop, and uninstall without errors. Restore the VM checkpoint after testing.
+3. Use an authorized self-hosted WG/AWG configuration for connectivity. Do not enter a production Premium token into this build. Native mode is the baseline; test the optional domain mode separately.
+4. Check direct/VPN rules in both split modes, large CIDR lists (1k/10k/50k), rule changes, reconnects, DNS, LAN, IPv6, QUIC, Kill Switch, crash cleanup, and failure behavior. Measure connect time and route changes against the official baseline in a separate VM snapshot.
+5. Test *.ru, *.su, *.рф and exact/nested domains; test shared-IP and unknown-host behavior. DoH/ECH, IPv6 and unsupported protocols remain limitations. Report rather than assume success.
+6. Verify uninstall and checkpoint rollback. For any production replacement, a separately validated migration, rollback and legitimate Premium-compatible configuration are required.
+
+The IFW guard refuses installation if an existing Amnezia executable, maintenance tool, active client, or matching service is detected, or if the service query is inconclusive. It is not an isolation boundary; the candidate retains the upstream service and application identities. The guard itself has not yet been executed in a Windows VM.
+
+Automatic RU database updates and broader ASM parity are not implemented. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
+
+## Source
+
+GPLv3. The repository's exact integration commit is in build-info.json. The upstream base is amnezia-vpn/amnezia-client commit c71e65d9cd04cbfcd58de4f3df22d63808996c63; source-changes.patch contains the full tracked diff against that base. Use the original upstream submodules and the integration repository's manifest, scripts and CI workflow to reproduce the candidate. The package is not signed by Amnezia or by this project.

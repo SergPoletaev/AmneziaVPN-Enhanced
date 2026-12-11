@@ -1,2 +1,2 @@
-mode=domain
-Candidate 2: PR 3383 domain engine, adapted overlay exclusion, TLD tests, Conan archive cache. Retry after CI test-filter syntax correction.
+mode=package
+request=2026-12-11-rc1-clean-vm-package
