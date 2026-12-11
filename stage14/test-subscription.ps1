@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $exe=Get-Item -LiteralPath (Join-Path $BuildDirectory 'client/Release/test_gateway_service_import.exe') -ErrorAction Stop
 # Do not request live tests or consume subscription slots in public CI.
 $functions=@(
-    'enhancedUnconfiguredLegacyEndpoints','enhancedModernSubscriptionClassification',
+    'enhancedUnconfiguredLegacyEndpoints','enhancedModernSubscriptionClassification','enhancedProductionPublicProfile',
     'importsCompressedGatewayConfig','substitutesWireguardPrivateKey','keepsAwg3RangeValuesAsStrings',
     'storesServiceMetadataFromResponse','rejectsEmptyConfigField','rejectsConfigWithoutContainers',
     'rejectsUnsupportedFormatVersion','rejectsNonGatewayConfigSource','updatesStoredServerInPlace',

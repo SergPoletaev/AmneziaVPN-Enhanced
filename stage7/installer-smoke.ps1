@@ -4,7 +4,7 @@ param(
     [long]$ExpectedRun = 48696030921,
     [string]$ExpectedCommit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e',
     [long]$ExpectedArtifact = 16479504396,
-    [ValidateSet('rc3','rc4','rc5','rc6','rc7')][string]$CandidateVersion = 'rc3',
+    [ValidateSet('rc3','rc4','rc5','rc6','rc7','rc8')][string]$CandidateVersion = 'rc3',
     [switch]$CleanOnly,
     [switch]$Extended,
     [switch]$LiveRoutes
@@ -127,6 +127,7 @@ try {
     if ([long]$info.run_id -ne $ExpectedRun -or $info.integration_commit -ne $report.candidate_commit -or $info.signed -ne $false) {
         throw 'Artifact provenance mismatch'
     }
+    if ($CandidateVersion -eq 'rc8' -and ($info.production_public_profile_configured -ne $true -or $info.premium_verified -ne $false)) { throw 'RC8 profile metadata mismatch' }
     $exe = Get-Item -LiteralPath (Join-Path $artifact "AmneziaVPN-Enhanced_5.1.1.10-${CandidateVersion}_WINDOWS-X64_VM-ONLY.exe")
     $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $line = (Get-Content -Raw -LiteralPath (Join-Path $artifact 'SHA256SUMS.txt')).Trim()
@@ -157,10 +158,10 @@ try {
         (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'ENHANCED_PREFLIGHT_BLOCKED:|enhanced\.blocked|installation blocked|existing installation will not be removed') {
         throw 'Existing-service guard was not conclusively observed'
     }
-    $expectedRefusal = ($CandidateVersion -in @('rc5','rc6','rc7') -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
+    $expectedRefusal = ($CandidateVersion -in @('rc5','rc6','rc7','rc8') -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
     $report.guard_script_error = ($negativeLog -match 'TypeError|ReferenceError|SyntaxError' -or
         (!$expectedRefusal -and $negativeLog -match 'Exception while loading the component script'))
-    if ($CandidateVersion -in @('rc5','rc6','rc7') -and (!$expectedRefusal -or
+    if ($CandidateVersion -in @('rc5','rc6','rc7','rc8') -and (!$expectedRefusal -or
         $negativeLog -match '(?im)\b(?:perform|undo|backup)\s+(?:AmneziaVPN\s+)?operation[:=]|CreateService SUCCESS|Installation finished!|post_uninstall\.cmd')) {
         throw 'RC5 guard did not refuse before all installation operations'
     }
@@ -175,7 +176,7 @@ try {
 
     }
     if ($Extended) {
-        if ($CandidateVersion -notin @('rc5','rc6','rc7') -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
+        if ($CandidateVersion -notin @('rc5','rc6','rc7','rc8') -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
         # Only dummy services/files on the disposable runner. Never run the dummy.
         & sc.exe create $tunnel binPath= "$env:SystemRoot\System32\cmd.exe" start= disabled | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Could not create tunnel sentinel' }
@@ -307,7 +308,7 @@ try {
     if ($LiveRoutes) {
         $savedPath = $env:PATH
         try {
-            if (!$report.service_restart -or !$Extended -or $CandidateVersion -notin @('rc6','rc7')) { throw 'Live route test requires the RC6 running service' }
+            if (!$report.service_restart -or !$Extended -or $CandidateVersion -notin @('rc6','rc7','rc8')) { throw 'Live route test requires the RC6 running service' }
             $sourceProbe = Join-Path $artifact 'enhanced_live_routes.exe'
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceProbe).Hash.ToLowerInvariant() -ne $info.ci_probe_sha256) { throw 'CI probe hash mismatch' }
             # Keep the probe outside the installation. Resolve Qt dependencies

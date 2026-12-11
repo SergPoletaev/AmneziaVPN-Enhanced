@@ -64,6 +64,26 @@ def main(root):
     }
 
     void importsCompressedGatewayConfig()''')
+    replace(root / TEST, '#include <QJsonArray>', '#include <QCryptographicHash>\n#include <QJsonArray>')
+    replace(root / TEST, '    void enhancedModernSubscriptionClassification()', '''    void enhancedProductionPublicProfile()
+    {
+        QByteArray pem = QByteArray::fromBase64(QByteArray(PROD_AGW_PUBLIC_KEY_B64));
+        QVERIFY(pem.startsWith("-----BEGIN PUBLIC KEY-----"));
+        QVERIFY(pem.trimmed().endsWith("-----END PUBLIC KEY-----"));
+        pem.replace("-----BEGIN PUBLIC KEY-----", "");
+        pem.replace("-----END PUBLIC KEY-----", "");
+        pem.replace("\\n", "");
+        pem.replace("\\r", "");
+        const QByteArray der = QByteArray::fromBase64(pem);
+        QCOMPARE(QCryptographicHash::hash(der, QCryptographicHash::Sha256).toHex(),
+                 QByteArray("366c5a9a012aaecd10c4abdc0d63c42ee081dbb24dea1226efa8c738ba9abff5"));
+        const auto primary = QStringLiteral(PROD_S3_ENDPOINT).split(QStringLiteral(", "), Qt::SkipEmptyParts);
+        const auto fallback = QStringLiteral(FALLBACK_S3_ENDPOINT).split(QStringLiteral(", "), Qt::SkipEmptyParts);
+        QCOMPARE(primary.size(), qsizetype(4));
+        QCOMPARE(fallback.size(), qsizetype(3));
+    }
+
+    void enhancedModernSubscriptionClassification()''')
     expected = {SOURCE, TEST}
     git(root, "add", "--", *sorted(expected))
     if set(git(root, "diff", "--cached", "--name-only").splitlines()) != expected:

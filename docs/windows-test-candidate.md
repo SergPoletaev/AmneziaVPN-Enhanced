@@ -1,6 +1,6 @@
 # Enhanced RC4 — Windows x64 — TEST VM ONLY
 
-**Not an official AmneziaVPN release. Unsigned. Do not install on your working PC or over an existing VPN client.** No production Premium endpoints or keys were supplied. This is a packaging and runtime-test candidate, not a stable release.
+**Not an official AmneziaVPN release. Unsigned. Do not install on your working PC or over an existing VPN client.** RC3–RC7 did not include production settings; RC8 includes the upstream public production profile, not subscriber credentials. This is a packaging and runtime-test candidate, not a stable release.
 
 The native routing fixes and optional domain engine passed CI run [48667560142](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48667560142): LocalSocketController and four domain test suites. The packaging run must independently pass the same gates. No real network routing, service install, uninstall, or Premium test has been performed.
 
@@ -8,7 +8,7 @@ The native routing fixes and optional domain engine passed CI run [48667560142](
 
 1. Use a clean disposable Windows x64 VM with a checkpoint and network access. Verify the SHA-256 in SHA256SUMS.txt. Do not disable Windows security controls to force installation.
 2. Install only in the clean VM; verify the new guard, then start the client and service. Check that they launch, stop, and uninstall without errors. Restore the VM checkpoint after testing.
-3. Use an authorized self-hosted WG/AWG configuration for connectivity. Do not enter a production Premium token into this build. Native mode is the baseline; test the optional domain mode separately.
+3. Use an authorized self-hosted WG/AWG configuration for connectivity. For RC3–RC7 do not enter a Premium token. RC8 may be tested with the operator's legitimate subscription only after CI passes and an isolated rollback-safe test environment is available. Native mode is the baseline; test the optional domain mode separately.
 4. Check direct/VPN rules in both split modes, large CIDR lists (1k/10k/50k), rule changes, reconnects, DNS, LAN, IPv6, QUIC, Kill Switch, crash cleanup, and failure behavior. Measure connect time and route changes against the official baseline in a separate VM snapshot.
 5. Test *.ru, *.su, *.рф and exact/nested domains; test shared-IP and unknown-host behavior. DoH/ECH, IPv6 and unsupported protocols remain limitations. Report rather than assume success.
 6. Verify uninstall and checkpoint rollback. For any production replacement, a separately validated migration, rollback and legitimate Premium-compatible configuration are required.
@@ -40,3 +40,5 @@ RC6 runtime retry [48806383473](https://github.com/SergPoletaev/AmneziaVPN-Enhan
 RC7 adds only the subscription classification correction and explicit offline gateway suite (see premium-integration-audit.md). Same installer protections and extended runtime gate as RC6. Public CI provides no production profile, and the successful synthetic tests, if completed, do not establish Premium connectivity.
 
 RC7 build, 17 offline subscription cases, backup roundtrip and full runtime gate PASS: 48818074254. Artifact 16544740332, installer SHA256 eb630c35b96528f8e02886d8b256db94be9164f06e6b0952ed9605c9d20cb705. Runtime evidence 16544378459. No real tunnel/Premium verified. No additional build triggered for this record.
+
+RC8: public RSA SPKI fingerprint and storage counts are checked before configuring and in the compiled offline Qt test; no subscription credentials or live API traffic in CI. The separate Stage15 diagnostic passed account_info with the original VPN on. Full-client authentication, failover, AWG handshake, migration and rollback on a real PC remain unverified. The existing installer preflight remains mandatory; the candidate is not an upgrade for an installed client.

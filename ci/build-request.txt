@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-11-rc7-subscription-classification-and-offline-gateway-gate
+request=2026-12-11-rc8-public-production-profile-consolidated
