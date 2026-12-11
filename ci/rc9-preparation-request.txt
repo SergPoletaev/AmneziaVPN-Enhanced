@@ -1,1 +1,1 @@
-request=2026-12-11-neutral-palette-routing-snapshot
+request=2026-12-11-neutral-palette-selected-navigation

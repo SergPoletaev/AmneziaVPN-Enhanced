@@ -1,4 +1,4 @@
-"""Stage19: neutral interaction palette; green only for established connection.
+"""Stage19: neutral interaction palette; green established connection and independently selected navigation.
 Run on clean candidate after integration. Does not rename identities or change logic.
 """
 from pathlib import Path
@@ -7,6 +7,7 @@ import sys
 
 STYLE = "client/ui/qml/Modules/Style/AmneziaStyle.qml"
 BUTTON = "client/ui/qml/Components/ConnectButton.qml"
+TAB = "client/ui/qml/Controls2/TabBarButtonType.qml"
 COLORS = {
     "textAccent": ("#FDBA74", "#E4E4E7"),
     "bgStateLayerAccent": ("#14FDBA74", "#14E4E4E7"),
@@ -34,7 +35,9 @@ def transform(style, button):
     style = one(style, "readonly property color statusSuccess: '#4ADE80'",
                 "readonly property color statusSuccess: '#4ADE80'\n"
                 "        readonly property color connectionActive: '#4ADE80'\n"
-                "        readonly property color connectionInactive: '#FAFAFA'")
+                "        readonly property color connectionInactive: '#FAFAFA'\n"
+                "        readonly property color navigationActive: '#4ADE80'\n"
+                "        readonly property color navigationInactive: '#FAFAFA'")
     button = one(button, "root.connected && !root.inProgress ? AmneziaStyle.color.accentLight",
                  "root.connected && !root.inProgress ? AmneziaStyle.color.connectionActive")
     button = one(button, ": AmneziaStyle.color.borderEmphasis",
@@ -49,11 +52,15 @@ def main(root):
         raise RuntimeError("Candidate must be clean")
     style, button = transform((root / STYLE).read_text(encoding="utf-8"),
                               (root / BUTTON).read_text(encoding="utf-8"))
-    for path, data in [(STYLE, style), (BUTTON, button)]:
+    tab = (root / TAB).read_text(encoding="utf-8")
+    tab = one(tab, 'icon.color: root.checked ? AmneziaStyle.color.accentLight : AmneziaStyle.color.iconDefault',
+              'icon.color: root.checked ? AmneziaStyle.color.navigationActive : AmneziaStyle.color.navigationInactive')
+    # Unread news badge keeps its own neutral accent; it is not connection state.
+    for path, data in [(STYLE, style), (BUTTON, button), (TAB, tab)]:
         (root / path).write_bytes(data.encode("utf-8"))
-    git(root, "add", "--", STYLE, BUTTON)
+    git(root, "add", "--", STYLE, BUTTON, TAB)
     git(root, "diff", "--cached", "--check")
-    git(root, "-c", "user.name=Enhanced integration", "-c", "user.email=integration@example.invalid", "commit", "-m", "Use neutral UI accents and green established-connection state")
+    git(root, "-c", "user.name=Enhanced integration", "-c", "user.email=integration@example.invalid", "commit", "-m", "Use neutral UI accents, green established connection and checked navigation")
     print(git(root, "show", "--stat", "--oneline", "HEAD"))
 
 if __name__ == "__main__":
