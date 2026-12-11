@@ -1,0 +1,44 @@
+name: RC8 migration rehearsal (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc8-migration-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rc8-migration-rehearsal
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact previously tested RC8
+        uses: actions/download-artifact@v4
+        with:
+          name: Enhanced-5.1.1.10-rc8-Windows-x64-VM-ONLY
+          path: candidate-package
+          run-id: 48846952936
+          github-token: ${{ github.token }}
+      - name: Download pinned official installer
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --retry 2 --output official.exe https://github.com/amnezia-vpn/amnezia-client/releases/download/5.1.1.10/AmneziaVPN_5.1.1.10_windows_x64.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath official.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '58ecdebd470cf74b5db081d18f0ab310d618b17f6defb55ce07804493c129d19') { throw 'Official installer SHA256 mismatch' }
+      - name: Rehearse real official install, RC8 lifecycle and official rollback with synthetic marker
+        shell: pwsh
+        run: ./stage17/migration-rehearsal.ps1 -OriginalInstaller ./official.exe -ArtifactDir ./candidate-package -EvidenceDir ./migration-evidence
+      - name: Upload synthetic migration evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: RC8-migration-rehearsal-evidence
+          path: migration-evidence/
+          if-no-files-found: warn
+          retention-days: 7
