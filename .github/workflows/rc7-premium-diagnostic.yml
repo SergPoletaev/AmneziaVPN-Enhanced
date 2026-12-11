@@ -23,6 +23,11 @@ jobs:
         shell: pwsh
         run: |
           $env:CGO_ENABLED='0'
+          $env:GOTELEMETRY='off'
+          # The v1.0.8 tag lacks LICENSE. Pin the official license commit,
+          # whose Go source files have identical Git blob hashes to that tag.
+          go get github.com/amnezia-vpn/libagw@81cbb66ff737e20985ae5a68d981391efe9ed35d
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go mod tidy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go mod verify
@@ -32,13 +37,29 @@ jobs:
           New-Item -ItemType Directory -Path ../portable -Force | Out-Null
           go build -trimpath -ldflags="-s -w" -o ../portable/Premium-Diagnostic-Core.exe .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          '{"action":"inspect","key":"invalid"}' | ../portable/Premium-Diagnostic-Core.exe
+          $probe = '{"action":"inspect","key":"invalid"}' | ../portable/Premium-Diagnostic-Core.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = $probe | ConvertFrom-Json
+          if ($result.status -ne 'unsupported_or_invalid_key' -or $result.request_started -or $result.reply_decrypted) { throw 'Unexpected offline diagnostic result' }
+          $probe | Out-Host
           Copy-Item go.mod,go.sum,RC7-Premium-Diagnostic.ps1,RC7-Premium-Diagnostic.cmd,README-RU.md -Destination ../portable
           $module=go list -m -f '{{.Dir}}' github.com/amnezia-vpn/libagw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $moduleVersion=go list -m -f '{{.Version}}' github.com/amnezia-vpn/libagw
+          if ($LASTEXITCODE -ne 0 -or $moduleVersion -notmatch '81cbb66ff737$') { throw 'Unexpected libagw source revision' }
           Copy-Item (Join-Path $module 'LICENSE') ../portable/libagw-LICENSE.txt
+          Copy-Item (Join-Path $module 'THIRD_PARTY_LICENSES.md') ../portable/libagw-THIRD_PARTY_LICENSES.md
           Copy-Item ../LICENSE ../portable/LICENSE.txt
+          $goRoot=go env GOROOT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $goRoot 'LICENSE') ../portable/Go-LICENSE.txt
+          Copy-Item (Join-Path $goRoot 'PATENTS') ../portable/Go-PATENTS.txt
+          # Include corresponding source and resolved module files with the binary.
+          New-Item -ItemType Directory -Path ../portable/source -Force | Out-Null
+          Copy-Item main.go,main_test.go,go.mod,go.sum -Destination ../portable/source
+          Copy-Item -LiteralPath $module -Destination ../portable/source/libagw -Recurse
+          $moduleVersion | Set-Content -LiteralPath ../portable/source/libagw-version.txt
+          (Get-FileHash -LiteralPath ../portable/Premium-Diagnostic-Core.exe -Algorithm SHA256).Hash | Set-Content -LiteralPath ../portable/Premium-Diagnostic-Core.sha256
       - name: Check Windows PowerShell GUI syntax (no launch)
         shell: powershell
         run: |

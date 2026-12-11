@@ -24,3 +24,5 @@ The official open-source transport SDK https://github.com/amnezia-vpn/libagw (RE
 ## Stage15 portable diagnostic
 
 Direct account_info-only diagnostic uses exact libagw v1.0.8, no service/registry/config writes, no installation, no tunnel request. Local modern subscription parser and redacted report. Public gateway PEM remains absent; by default only format and unauthenticated DNS/TCP can be tested. Optional independently trusted PEM enables explicit account_info query to pinned upstream direct endpoint, not full failover or production-client authentication parity. See stage15/README-RU.md. No RC7 rebuild.
+
+Stage15 first build 48837697869: Go tests passed and EXE ran the invalid-key offline smoke; packaging failed because libagw v1.0.8 has no LICENSE. Official commit 81cbb66ff737e20985ae5a68d981391efe9ed35d adds GPLv3 and third-party notices; Git blob comparison against v1.0.8 shows only those two added files and go.mod changed, all source blobs identical. Pin that commit, verify resolved module, bundle source and license notices; RC7 unchanged.

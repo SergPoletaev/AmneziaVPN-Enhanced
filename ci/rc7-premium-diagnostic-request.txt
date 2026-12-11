@@ -1,2 +1,2 @@
 candidate=48818074254
-request=2026-12-11-portable-account-diagnostic
+request=2026-12-11-portable-license-and-source-package

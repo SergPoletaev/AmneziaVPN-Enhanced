@@ -1,4 +1,4 @@
-// Portable diagnostic, not a VPN client. Uses the same libagw version as RC7.
+// Portable diagnostic, not a VPN client. Uses the libagw v1.0.8 code at the official license commit.
 package main
 
 import (
