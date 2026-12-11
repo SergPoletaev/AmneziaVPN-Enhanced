@@ -7,3 +7,7 @@ Provider: lib4u/amnezia-tunneling-ru. Its checked-in files contained 2589 domain
 The explicit merge is additive. It does not yet maintain a separate ownership ledger or remove obsolete previously merged rules automatically. This is intentional until manual/managed ownership can be separated without deleting user entries. Automatic refresh updates only the selected cached profile, not active routes. No silent mode switches, credential access or automatic installation. Premium remains unverified and RC2 is for clean disposable Windows VMs only.
 
 CI: isolated Linux tests for bulk merge and parser before full Windows compile; targeted Windows suites plus installer artifact. No stable release. Runtime network/download/installer checks remain necessary.
+
+## RC2 CI correction
+
+Run [48691101521](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48691101521) passed source integration but Qt MOC reported no relevant classes in the RU test translation unit, causing an undefined vtable at link. The QObject declaration is now in its own explicitly listed header; test bodies and all assertions remain enabled. The input domain parser also rejects URL, wildcard and whitespace syntax before IDNA conversion. Re-run the same Linux gate before Windows packaging. No new binary has been verified yet.

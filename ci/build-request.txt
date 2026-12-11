@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-11-rc2-native-ru-database
+request=2026-12-11-rc2-moc-regression-fix

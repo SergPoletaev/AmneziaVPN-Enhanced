@@ -58,6 +58,7 @@ inline QString network(const QString &value)
 }
 inline QString domain(const QString &value)
 {
+    if (value.contains(QRegularExpression(QStringLiteral(R"([\s/:@*?#\\])")))) return {};
     QString host = QString::fromLatin1(QUrl::toAce(value)).toLower();
     if (host.endsWith('.')) host.chop(1);
     static const QRegularExpression label(QStringLiteral(R"(^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$)"));

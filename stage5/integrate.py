@@ -13,7 +13,8 @@ FIXTURE = "client/tests/domainRouting/testDomainRoutingQml.cpp"
 CMAKE = "client/tests/enhancedBulk/CMakeLists.txt"
 TS = "client/translations/amneziavpn_ru_RU.ts"
 NEW = {"enhancedRuDatabase.h": "client/core/utils/enhancedRuDatabase.h",
-       "testEnhancedRuDatabase.cpp": "client/tests/enhancedBulk/testEnhancedRuDatabase.cpp"}
+       "testEnhancedRuDatabase.cpp": "client/tests/enhancedBulk/testEnhancedRuDatabase.cpp",
+       "testEnhancedRuDatabase.h": "client/tests/enhancedBulk/testEnhancedRuDatabase.h"}
 
 def git(root, *args):
     return subprocess.check_output(["git", *args], cwd=root).decode("utf-8").strip()
@@ -110,7 +111,8 @@ public:
 ''')
     append(root / CMAKE, '''
 find_package(Qt6 REQUIRED COMPONENTS Network)
-add_executable(test_enhanced_ru_database testEnhancedRuDatabase.cpp)
+add_executable(test_enhanced_ru_database testEnhancedRuDatabase.cpp testEnhancedRuDatabase.h)
+set_target_properties(test_enhanced_ru_database PROPERTIES AUTOMOC ON)
 target_compile_features(test_enhanced_ru_database PRIVATE cxx_std_17)
 target_include_directories(test_enhanced_ru_database PRIVATE ../..)
 target_link_libraries(test_enhanced_ru_database PRIVATE Qt6::Core Qt6::Network Qt6::Test)
