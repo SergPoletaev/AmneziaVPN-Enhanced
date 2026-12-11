@@ -4,7 +4,8 @@ param(
     [long]$ExpectedRun = 48696030921,
     [string]$ExpectedCommit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e',
     [long]$ExpectedArtifact = 16479504396,
-    [ValidateSet('rc3','rc4')][string]$CandidateVersion = 'rc3'
+    [ValidateSet('rc3','rc4','rc5')][string]$CandidateVersion = 'rc3',
+    [switch]$CleanOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -29,6 +30,7 @@ $report = [ordered]@{
     artifact_id = $ExpectedArtifact
     checksum = $false
     existing_service_guard = $false
+    clean_only_diagnostic = [bool]$CleanOnly
     guard_script_error = $false
     service_error = $null
     clean_install = $false
@@ -98,6 +100,7 @@ try {
         throw 'Runner is not clean; refusing installation'
     }
 
+    if (!$CleanOnly) {
     # Negative test: dummy service is disabled, never started, and only used on this disposable runner.
     & sc.exe create $service binPath= "$env:SystemRoot\System32\cmd.exe" start= disabled | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Could not create sentinel service' }
@@ -121,6 +124,7 @@ try {
     $sentinel = $false
     if (Test-Path -LiteralPath $target) { throw 'Guard left unexpected target directory' }
 
+    }
     # Positive test: confirm only the VM warning; do not disable UAC or endpoint protection.
     $code = Invoke-Bounded $exe.FullName ('--root "' + $target + '" --accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install') 'clean-install' 240
     if ($code -ne 0 -or !(Test-Path -LiteralPath $client) -or !(Test-Path -LiteralPath $serviceExe) -or !(Test-Path -LiteralPath $maintenance)) {
@@ -208,9 +212,13 @@ try {
         (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
         (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
     $report.uninstall = $true
+    $report.clean_lifecycle_passed = ($report.clean_install -and $report.service_start -and $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
     $report.passed = ($report.existing_service_guard -and $report.service_start -and
         $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
-    if (!$report.passed) { throw 'One or more runtime gates failed; see individual results' }
+    if ($CleanOnly) {
+        if (!$report.clean_lifecycle_passed) { throw 'Clean-only diagnostic failed; guard is not evaluated' }
+        Write-Host 'Clean lifecycle diagnostic passed; full installer gate NOT passed.'
+    } elseif (!$report.passed) { throw 'One or more runtime gates failed; see individual results' }
 } catch {
     $report.error = $_.Exception.Message
     throw
