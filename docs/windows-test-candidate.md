@@ -1,4 +1,4 @@
-# Enhanced RC3 — Windows x64 — TEST VM ONLY
+# Enhanced RC4 — Windows x64 — TEST VM ONLY
 
 **Not an official AmneziaVPN release. Unsigned. Do not install on your working PC or over an existing VPN client.** No production Premium endpoints or keys were supplied. This is a packaging and runtime-test candidate, not a stable release.
 
@@ -15,10 +15,12 @@ The native routing fixes and optional domain engine passed CI run [48667560142](
 
 The IFW guard refuses installation if an existing Amnezia executable, maintenance tool, active client, or matching service is detected, or if the service query is inconclusive. It is not an isolation boundary; the candidate retains the upstream service and application identities. The guard itself has not yet been executed in a Windows VM.
 
-RU cache refresh and managed deletion/synchronization are included in RC3. Existing RC2 imports without ownership metadata remain manual; broader ASM parity is not implemented. Test cache refresh, validation and merge separately; do not assume geographic accuracy. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
+RU cache refresh and managed deletion/synchronization are included in RC4. Existing RC2 imports without ownership metadata remain manual; broader ASM parity is not implemented. Test cache refresh, validation and merge separately; do not assume geographic accuracy. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
 
 ## Source
 
 GPLv3. The repository's exact integration commit is in build-info.json. The upstream base is amnezia-vpn/amnezia-client commit c71e65d9cd04cbfcd58de4f3df22d63808996c63; source-changes.patch contains the full tracked diff against that base. Use the original upstream submodules and the integration repository's manifest, scripts and CI workflow to reproduce the candidate. The package is not signed by Amnezia or by this project.
 
-RC3 packaging passed [48696030921](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48696030921). A separate [installer lifecycle smoke](installer-smoke.md) uses the exact existing artifact; its result is not yet verified.
+RC3 packaging passed [48696030921](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48696030921). A separate [installer lifecycle smoke](installer-smoke.md) tests the exact new artifact; RC4 runtime result is not yet verified.
+
+RC4 includes a candidate fix for Windows STOP error 109 and IFW cancellation spelling. The packaging workflow now runs installation and lifecycle smoke on a fresh independent runner. A successful smoke does not establish tunnel or Premium functionality.

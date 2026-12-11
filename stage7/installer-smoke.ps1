@@ -1,6 +1,10 @@
 param(
     [Parameter(Mandatory)][string]$ArtifactDir,
-    [Parameter(Mandatory)][string]$EvidenceDir
+    [Parameter(Mandatory)][string]$EvidenceDir,
+    [long]$ExpectedRun = 48696030921,
+    [string]$ExpectedCommit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e',
+    [long]$ExpectedArtifact = 16479504396,
+    [ValidateSet('rc3','rc4')][string]$CandidateVersion = 'rc3'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -20,9 +24,9 @@ $maintenance = Join-Path $target 'maintenancetool.exe'
 $service = 'AmneziaVPN-service'
 $tunnel = 'AmneziaWGTunnel$AmneziaVPN'
 $report = [ordered]@{
-    candidate_run = 48696030921
-    candidate_commit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e'
-    artifact_id = 16479504396
+    candidate_run = $ExpectedRun
+    candidate_commit = $ExpectedCommit
+    artifact_id = $ExpectedArtifact
     checksum = $false
     existing_service_guard = $false
     guard_script_error = $false
@@ -75,13 +79,14 @@ $sentinel = $false
 try {
     Save-Report
     $info = Get-Content -Raw -LiteralPath (Join-Path $artifact 'build-info.json') | ConvertFrom-Json
-    if ([string]$info.run_id -ne '48696030921' -or $info.integration_commit -ne $report.candidate_commit -or $info.signed -ne $false) {
+    if ([long]$info.run_id -ne $ExpectedRun -or $info.integration_commit -ne $report.candidate_commit -or $info.signed -ne $false) {
         throw 'Artifact provenance mismatch'
     }
-    $exe = Get-Item -LiteralPath (Join-Path $artifact 'AmneziaVPN-Enhanced_5.1.1.10-rc3_WINDOWS-X64_VM-ONLY.exe')
+    $exe = Get-Item -LiteralPath (Join-Path $artifact "AmneziaVPN-Enhanced_5.1.1.10-${CandidateVersion}_WINDOWS-X64_VM-ONLY.exe")
     $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $line = (Get-Content -Raw -LiteralPath (Join-Path $artifact 'SHA256SUMS.txt')).Trim()
     if ($hash -ne $info.installer_sha256 -or $line -ne "$hash  $($exe.Name)") { throw 'Installer SHA256 mismatch' }
+    if ($ExpectedRun -le 0 -or $ExpectedArtifact -le 0 -or $ExpectedCommit -notmatch '^[0-9a-f]{40}$') { throw 'Invalid provenance parameters' }
     $report.checksum = $true
     $report.installer_sha256 = $hash
     Save-Report
@@ -154,6 +159,11 @@ try {
     } catch {
         $report.service_error = $_.Exception.Message
         Write-Warning $report.service_error
+        & sc.exe queryex $service | Out-Host
+        $record = Get-ServiceRecord
+        if ($record) {
+            $report.service_after_stop_error = $record | Select-Object State, ExitCode, ServiceSpecificExitCode, ProcessId
+        }
     }
     Save-Report
 

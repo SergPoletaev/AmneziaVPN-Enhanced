@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify pinned source integration
         run: |
@@ -89,6 +89,9 @@ jobs:
           cmake -S candidate/client/tests/enhancedBulk -B bulk-build -DCMAKE_BUILD_TYPE=Release
           cmake --build bulk-build --parallel 2
           ctest --test-dir bulk-build --output-on-failure --no-tests=error
+      - name: Integrate Windows service lifecycle correction
+        if: steps.mode.outputs.compile == 'true'
+        run: python3 stage8/integrate.py candidate
       - name: Verify test installer guard
         if: steps.mode.outputs.package == 'true'
         run: python3 stage3/prepare_package.py candidate
@@ -97,6 +100,8 @@ jobs:
     if: needs.audit.outputs.compile == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
+    outputs:
+      artifact_id: ${{ steps.package_artifact.outputs.artifact-id }}
     env:
       QT_VERSION: 6.10.1
       QIF_VERSION: 4.7
@@ -140,6 +145,11 @@ jobs:
         shell: pwsh
         run: |
           python stage6/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Integrate Windows service lifecycle correction
+        shell: pwsh
+        run: |
+          python stage8/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Apply test installer guard
         if: needs.audit.outputs.package == 'true'
@@ -262,8 +272,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc3_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC3 - TEST VM ONLY"
+          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc4_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC4 - TEST VM ONLY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -281,10 +291,11 @@ jobs:
           Copy-Item ../docs/windows-test-candidate.md "$out/READ-ME-FIRST.md"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
       - name: Upload only the test installer and evidence
+        id: package_artifact
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: Enhanced-5.1.1.10-rc3-Windows-x64-VM-ONLY
+          name: Enhanced-5.1.1.10-rc4-Windows-x64-VM-ONLY
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -303,3 +314,33 @@ jobs:
               Get-Content $path -Tail 150
             }
           }
+  smoke:
+    needs: [audit, compile]
+    if: needs.audit.outputs.package == 'true' && needs.compile.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download exact RC4 artifact from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: Enhanced-5.1.1.10-rc4-Windows-x64-VM-ONLY
+          path: candidate-package
+      - name: Check installer lifecycle on independent clean runner
+        shell: pwsh
+        env:
+          SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc4
+      - name: Upload runtime smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: RC4-installer-smoke-evidence
+          path: smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 7

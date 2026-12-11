@@ -22,6 +22,10 @@ REPLACEMENT = '''    if (runningOnWindows()) {
             installer.fileExists(root + "Program Files/AmneziaVPN/AmneziaVPN.exe") ||
             installer.fileExists(root + "Program Files (x86)/AmneziaVPN/AmneziaVPN.exe") ||
             appProcessIsRunning();
+        var processQuery = installer.execute("tasklist.exe", ["/FI", "IMAGENAME eq AmneziaVPN.exe"]);
+        if (Number(processQuery[1]) !== 0 || String(processQuery[0]).toLowerCase().indexOf("amneziavpn.exe") !== -1) {
+            blocked = true;
+        }
         for (var j = 0; j < services.length; ++j) {
             var query = installer.execute("sc.exe", ["query", services[j]]);
             if (Number(query[1]) !== 1060) {
@@ -29,13 +33,13 @@ REPLACEMENT = '''    if (runningOnWindows()) {
             }
         }
         if (blocked) {
-            QMessageBox.warning("enhanced.blocked", "Enhanced RC3 - installation blocked",
+            QMessageBox.warning("enhanced.blocked", "Enhanced RC4 - installation blocked",
                 "An Amnezia installation/service exists or could not be ruled out. Use a clean disposable Windows VM. Existing installation will not be removed.",
                 QMessageBox.Ok);
             installer.setCanceled();
             return;
         }
-        if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC3 - TEST VM ONLY",
+        if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC4 - TEST VM ONLY",
             "Unsigned experimental build. Production Premium configuration is absent. Install only in a clean disposable Windows VM with a snapshot. Continue?",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)) {
             installer.setCanceled();
