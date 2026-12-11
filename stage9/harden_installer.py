@@ -34,7 +34,7 @@ def main(root):
     end = control.index("    if (installer.isInstaller()) {", start)
     control = control[:start] + '''    if (runningOnWindows() && installer.isInstaller()) {
         enhancedPreflight(true);
-        if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC5 - TEST VM ONLY",
+        if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC6 - TEST VM ONLY",
             "Unsigned experimental build. Use only a clean disposable Windows VM. Continue?",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)) {
             enhancedRefuse("user declined");

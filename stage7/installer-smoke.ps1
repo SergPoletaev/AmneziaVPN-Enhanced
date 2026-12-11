@@ -4,9 +4,10 @@ param(
     [long]$ExpectedRun = 48696030921,
     [string]$ExpectedCommit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e',
     [long]$ExpectedArtifact = 16479504396,
-    [ValidateSet('rc3','rc4','rc5')][string]$CandidateVersion = 'rc3',
+    [ValidateSet('rc3','rc4','rc5','rc6')][string]$CandidateVersion = 'rc3',
     [switch]$CleanOnly,
-    [switch]$Extended
+    [switch]$Extended,
+    [switch]$LiveRoutes
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -27,6 +28,9 @@ $service = 'AmneziaVPN-service'
 $tunnel = 'AmneziaWGTunnel$AmneziaVPN'
 $report = [ordered]@{
     extended = [bool]$Extended
+    live_routes_requested = [bool]$LiveRoutes
+    live_routes_passed = $false
+    live_routes_error = $null
     extended_guard = $false
     tunnel_guard = $false
     directory_guard = $false
@@ -153,10 +157,10 @@ try {
         (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'ENHANCED_PREFLIGHT_BLOCKED:|enhanced\.blocked|installation blocked|existing installation will not be removed') {
         throw 'Existing-service guard was not conclusively observed'
     }
-    $expectedRefusal = ($CandidateVersion -eq 'rc5' -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
+    $expectedRefusal = ($CandidateVersion -in @('rc5','rc6') -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
     $report.guard_script_error = ($negativeLog -match 'TypeError|ReferenceError|SyntaxError' -or
         (!$expectedRefusal -and $negativeLog -match 'Exception while loading the component script'))
-    if ($CandidateVersion -eq 'rc5' -and (!$expectedRefusal -or
+    if ($CandidateVersion -in @('rc5','rc6') -and (!$expectedRefusal -or
         $negativeLog -match '(?im)\b(?:perform|undo|backup)\s+(?:AmneziaVPN\s+)?operation[:=]|CreateService SUCCESS|Installation finished!|post_uninstall\.cmd')) {
         throw 'RC5 guard did not refuse before all installation operations'
     }
@@ -171,7 +175,7 @@ try {
 
     }
     if ($Extended) {
-        if ($CandidateVersion -ne 'rc5' -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
+        if ($CandidateVersion -notin @('rc5','rc6') -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
         # Only dummy services/files on the disposable runner. Never run the dummy.
         & sc.exe create $tunnel binPath= "$env:SystemRoot\System32\cmd.exe" start= disabled | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Could not create tunnel sentinel' }
@@ -300,6 +304,24 @@ try {
     }
     Save-Report
 
+    if ($LiveRoutes) {
+        $installedProbe = Join-Path $target 'enhanced_live_routes.exe'
+        try {
+            if (!$report.service_restart -or !$Extended -or $CandidateVersion -ne 'rc6') { throw 'Live route test requires the RC6 running service' }
+            $sourceProbe = Join-Path $artifact 'enhanced_live_routes.exe'
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceProbe).Hash.ToLowerInvariant() -ne $info.ci_probe_sha256) { throw 'CI probe hash mismatch' }
+            if (Test-Path -LiteralPath $installedProbe) { throw 'Unexpected pre-existing CI probe' }
+            Copy-Item -LiteralPath $sourceProbe -Destination $installedProbe
+            & (Join-Path $PSScriptRoot '../stage12/live-route-test.ps1') -Probe $installedProbe -Report (Join-Path $evidence 'live-route-report.json')
+            $report.live_routes_passed = $true
+        } catch {
+            $report.live_routes_error = $_.Exception.Message
+            Write-Warning $report.live_routes_error
+        } finally {
+            if (Test-Path -LiteralPath $installedProbe) { Remove-Item -LiteralPath $installedProbe -Force }
+        }
+        Save-Report
+    }
     $existing = @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue | Where-Object Path -eq $client)
     if ($existing.Count -eq 0) { $p = Start-Process -FilePath $client -WorkingDirectory $target -PassThru }
     else { $p = $existing[0] }
@@ -363,6 +385,7 @@ try {
             $report.ipc_after_restart -and $report.ipc_absent_after_stop -and $report.ipc_absent_after_uninstall -and
             $report.synthetic_settings_retained)
     }
+    if ($LiveRoutes) { $report.passed = ($report.passed -and $report.live_routes_passed) }
     if ($CleanOnly) {
         if (!$report.clean_lifecycle_passed) { throw 'Clean-only diagnostic failed; guard is not evaluated' }
         Write-Host 'Clean lifecycle diagnostic passed; full installer gate NOT passed.'
