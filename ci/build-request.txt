@@ -1,2 +1,2 @@
-mode=package
-request=2026-12-11-rc1-clean-vm-package
+mode=bulk-audit
+request=2026-12-11-stage4-bulk-import

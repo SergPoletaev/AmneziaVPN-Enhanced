@@ -11,6 +11,7 @@ on:
         type: choice
         options:
           - audit
+          - bulk-audit
           - windows
           - domain
           - package
@@ -27,6 +28,8 @@ jobs:
     outputs:
       domain: ${{ steps.mode.outputs.domain }}
       package: ${{ steps.mode.outputs.package }}
+      bulk: ${{ steps.mode.outputs.bulk }}
+      compile: ${{ steps.mode.outputs.compile }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -38,20 +41,28 @@ jobs:
           REQUEST_MODE: ${{ inputs.mode }}
           EVENT: ${{ github.event_name }}
         run: |
+          if [ "$EVENT" = push ]; then
+            REQUEST_MODE=$(sed -n 's/^mode=//p' ci/build-request.txt)
+          fi
           domain=false
           package=false
-          if [ "$REQUEST_MODE" = domain ]; then domain=true; fi
-          if [ "$REQUEST_MODE" = package ]; then package=true; fi
-          if [ "$EVENT" = push ]; then
-            if grep -qx "mode=domain" ci/build-request.txt; then domain=true; fi
-            if grep -qx "mode=package" ci/build-request.txt; then package=true; fi
-          fi
-          if [ "$package" = true ]; then domain=true; fi
+          bulk=false
+          compile=false
+          case "$REQUEST_MODE" in
+            audit) ;;
+            bulk-audit) domain=true; bulk=true ;;
+            windows) compile=true; bulk=true ;;
+            domain) domain=true; bulk=true; compile=true ;;
+            package) domain=true; bulk=true; compile=true; package=true ;;
+            *) echo "Invalid candidate mode: $REQUEST_MODE"; exit 1 ;;
+          esac
           echo "domain=$domain" >> "$GITHUB_OUTPUT"
           echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "bulk=$bulk" >> "$GITHUB_OUTPUT"
+          echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify pinned source integration
         run: |
@@ -60,12 +71,24 @@ jobs:
       - name: Integrate domain engine (experimental)
         if: steps.mode.outputs.domain == 'true'
         run: python3 stage2/integrate.py candidate integration-report
+      - name: Integrate bulk list optimization
+        if: steps.mode.outputs.bulk == 'true'
+        run: python3 stage4/integrate.py candidate
+      - name: Install Qt for isolated bulk tests
+        if: steps.mode.outputs.bulk == 'true' && steps.mode.outputs.compile == 'false'
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qt6-base-dev
+      - name: Compile and run isolated bulk tests
+        if: steps.mode.outputs.bulk == 'true' && steps.mode.outputs.compile == 'false'
+        run: |
+          cmake -S candidate/client/tests/enhancedBulk -B bulk-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build bulk-build --parallel 2
+          ctest --test-dir bulk-build --output-on-failure --no-tests=error
       - name: Verify test installer guard
         if: steps.mode.outputs.package == 'true'
         run: python3 stage3/prepare_package.py candidate
   compile:
     needs: audit
-    if: ${{ github.event_name == 'push' || inputs.mode == 'windows' || inputs.mode == 'domain' || inputs.mode == 'package' }}
+    if: needs.audit.outputs.compile == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -93,6 +116,12 @@ jobs:
         shell: pwsh
         run: |
           python stage2/integrate.py candidate integration-report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Integrate bulk list optimization
+        if: needs.audit.outputs.bulk == 'true'
+        shell: pwsh
+        run: |
+          python stage4/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Apply test installer guard
         if: needs.audit.outputs.package == 'true'
@@ -178,6 +207,13 @@ jobs:
         shell: pwsh
         run: |
           ctest --test-dir deploy/build/client/tests -C Release -R '^LocalSocketControllerTest$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run bulk import regression tests
+        if: needs.audit.outputs.bulk == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          ctest --test-dir deploy/build/client/tests -C Release -R '^EnhancedBulkSitesTest$' --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run all domain routing test suites
         if: needs.audit.outputs.domain == 'true'
