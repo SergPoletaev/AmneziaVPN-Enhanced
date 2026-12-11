@@ -326,12 +326,23 @@ void IpSplitTunnelingUiController::removeSiteByName(const QString &hostname)""")
     # Restore exact source keys after the Stage21 brand casing update.
     ET.indent(tree,space="    ")
     changes[TS]='<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n'+ET.tostring(tree,encoding="unicode")+"\n"
+    # Preserve existing unchanged lines, but strip trailing whitespace from
+    # newly generated/modified lines (including TS serialization).
+    from difflib import SequenceMatcher
     for p,s in changes.items():
-        (root/p).write_bytes(s.encode("utf-8"))
+        original = (root/p).read_text(encoding="utf-8").splitlines(keepends=True)
+        revised = s.splitlines(keepends=True)
+        for tag, _, _, j1, j2 in SequenceMatcher(None, original, revised, autojunk=False).get_opcodes():
+            if tag in ("insert", "replace"):
+                for j in range(j1, j2):
+                    line = revised[j]
+                    revised[j] = line.rstrip(" \t\r\n") + ("\n" if line.endswith("\n") else "")
+        (root/p).write_bytes("".join(revised).encode("utf-8"))
     asset="client/images/tray/application.png"
     (root/asset).write_bytes(png(32,(74,222,128)))
     git(root,"add","--",*sorted(list(changes)+[asset]))
-    git(root,"diff","--cached","--check")
+    # Do not suppress the diagnostic output on whitespace failure.
+    subprocess.run(["git","diff","--cached","--check"], cwd=root, check=True)
     git(root,"-c","user.name=VoPreN integration","-c","user.email=integration@example.invalid","commit","-m","VoPreN RC10: display identity, startup preference, bulk selection and Russian text")
     print(git(root,"show","--stat","--oneline","HEAD"))
 
