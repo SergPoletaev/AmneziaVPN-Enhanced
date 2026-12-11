@@ -1,0 +1,33 @@
+name: RC6 runtime retry (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc6-runtime-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Enhanced-5.1.1.10-rc6-Windows-x64-VM-ONLY
+          run-id: '48800996082'
+          github-token: ${{ github.token }}
+          path: candidate-package
+      - name: Run full RC6 runtime gate on existing package
+        shell: pwsh
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun 48800996082 -ExpectedCommit 0ce896e9bf48a76197d15ecb30f6bfff39d4ccf5 -ExpectedArtifact 16534897005 -CandidateVersion rc6 -Extended -LiveRoutes
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: RC6-runtime-retry-evidence
+          path: smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 7

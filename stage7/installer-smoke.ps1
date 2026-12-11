@@ -305,20 +305,21 @@ try {
     Save-Report
 
     if ($LiveRoutes) {
-        $installedProbe = Join-Path $target 'enhanced_live_routes.exe'
+        $savedPath = $env:PATH
         try {
             if (!$report.service_restart -or !$Extended -or $CandidateVersion -ne 'rc6') { throw 'Live route test requires the RC6 running service' }
             $sourceProbe = Join-Path $artifact 'enhanced_live_routes.exe'
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceProbe).Hash.ToLowerInvariant() -ne $info.ci_probe_sha256) { throw 'CI probe hash mismatch' }
-            if (Test-Path -LiteralPath $installedProbe) { throw 'Unexpected pre-existing CI probe' }
-            Copy-Item -LiteralPath $sourceProbe -Destination $installedProbe
-            & (Join-Path $PSScriptRoot '../stage12/live-route-test.ps1') -Probe $installedProbe -Report (Join-Path $evidence 'live-route-report.json')
+            # Keep the probe outside the installation. Resolve Qt dependencies
+            # from the installed client, but never modify its files.
+            $env:PATH = "$target;$savedPath"
+            & (Join-Path $PSScriptRoot '../stage12/live-route-test.ps1') -Probe $sourceProbe -WorkingDirectory $target -Report (Join-Path $evidence 'live-route-report.json')
             $report.live_routes_passed = $true
         } catch {
             $report.live_routes_error = $_.Exception.Message
             Write-Warning $report.live_routes_error
         } finally {
-            if (Test-Path -LiteralPath $installedProbe) { Remove-Item -LiteralPath $installedProbe -Force }
+            $env:PATH = $savedPath
         }
         Save-Report
     }

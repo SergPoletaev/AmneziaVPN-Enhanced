@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Probe,
-    [Parameter(Mandatory)][string]$Report
+    [Parameter(Mandatory)][string]$Report,
+    [Parameter(Mandatory)][string]$WorkingDirectory
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -36,13 +37,38 @@ function Count-Expected([int]$count) {
     $correct=@($rows | Where-Object { $_.NextHop -eq $gateway })
     return @{total=$rows.Count;correct=$correct.Count;unique=@($correct.DestinationPrefix | Sort-Object -Unique).Count}
 }
+$Probe=(Resolve-Path -LiteralPath $Probe).Path
+$WorkingDirectory=(Resolve-Path -LiteralPath $WorkingDirectory).Path
+$evidence=Split-Path -Parent $Report
 function Invoke-Probe([string]$phase,[int]$count) {
-    $lines=@(& $Probe $phase $count $gateway)
-    $code=$LASTEXITCODE
-    $json=@($lines | Where-Object { $_ -match '^\{' } | Select-Object -Last 1)
-    if($json.Count -ne 1){throw "No RPC result for $phase, exit $code"}
-    $obj=$json[0] | ConvertFrom-Json
-    return @{exit=$code; result=$obj}
+    $out=Join-Path $evidence "rpc-$phase-$count.stdout.txt"
+    $err=Join-Path $evidence "rpc-$phase-$count.stderr.txt"
+    $result=[ordered]@{exit=$null; result=$null; error=$null; timed_out=$false}
+    try {
+        # GUI-subsystem executables can return immediately to PowerShell when
+        # invoked with &, leaving LASTEXITCODE stale. Wait on the real process.
+        $proc=Start-Process -FilePath $Probe -ArgumentList @($phase,[string]$count,$gateway) -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+        try {
+            if (!$proc.WaitForExit(210000)) {
+                $result.timed_out=$true
+                $proc.Kill()
+                if (!$proc.WaitForExit(10000)) { throw 'Timed out waiting for probe termination' }
+                throw 'Probe timed out'
+            }
+            $proc.Refresh()
+            $result.exit=$proc.ExitCode
+        } finally { $proc.Dispose() }
+        $json=@(Get-Content -LiteralPath $out | Where-Object { $_ -match '^\{' })
+        if ($json.Count -ne 1) { throw "Missing or ambiguous RPC result, exit $($result.exit)" }
+        $obj=$json[0] | ConvertFrom-Json -ErrorAction Stop
+        if ($obj.phase -ne $phase -or $obj.requested -ne $count) { throw 'Unexpected RPC response' }
+        $result.result=$obj
+    } catch { $result.error=$_.Exception.Message }
+    Write-Host "RPC $phase $count exit=$($result.exit) error=$($result.error)"
+    foreach($path in @($out,$err)) {
+        if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 20 | Out-Host }
+    }
+    return $result
 }
 foreach($count in @(1000,10000)) {
     $row=[ordered]@{requested=$count; added=$null; routes_after_add=$null; deleted=$null; routes_after_delete=$null; passed=$false}
@@ -56,14 +82,14 @@ foreach($count in @(1000,10000)) {
             $row.deleted=Invoke-Probe 'delete' $count
             $row.routes_after_delete=Count-Expected $count
         } finally {
-            $row.passed=($null -ne $row.added -and $row.added.exit -eq 0 -and
+            $row.passed=($null -ne $row.added -and $row.added.exit -eq 0 -and $null -eq $row.added.error -and $row.added.result.success -eq $true -and $row.added.result.service_added -eq $count -and
                 $null -ne $row.routes_after_add -and $row.routes_after_add.total -eq $count -and
                 $row.routes_after_add.correct -eq $count -and $row.routes_after_add.unique -eq $count -and
-                $null -ne $row.deleted -and $row.deleted.exit -eq 0 -and
+                $null -ne $row.deleted -and $row.deleted.exit -eq 0 -and $null -eq $row.deleted.error -and $row.deleted.result.success -eq $true -and
                 $null -ne $row.routes_after_delete -and $row.routes_after_delete.total -eq 0)
             $results | ConvertTo-Json -Depth 8 -AsArray | Set-Content -LiteralPath $Report -Encoding utf8
         }
     }
-    if(!$row.passed){throw "Live Windows route regression failed at $count routes"}
+    if(!$row.passed){throw "Live Windows route regression failed at $count routes; see RPC stdout/stderr and table counts"}
 }
 Write-Host 'Real IPC and Windows route table checks passed: 1000 and 10000 routes; no VPN tunnel or traffic was exercised.'
