@@ -1,0 +1,34 @@
+name: RC8 functional routing assistant (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc8-routing-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and package local routing assistant
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Path routing-package | Out-Null
+          Copy-Item stage20/*.ps1,stage20/START-ROUTING.cmd,stage20/README-RU.txt routing-package/
+          Copy-Item stage13/network-evidence.ps1,stage19/route-snapshot.ps1 routing-package/
+          foreach($f in Get-ChildItem routing-package -Filter *.ps1){
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          & ./routing-package/Test-Routing.ps1
+          Remove-Item -LiteralPath routing-package/Test-Routing.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RC8-Functional-Routing-Assistant
+          path: routing-package/
+          if-no-files-found: error
+          retention-days: 7
