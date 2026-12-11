@@ -32,14 +32,22 @@ function Invoke-Check([string]$action) {
  $inspect.Enabled=$false;$connect.Enabled=$false;$account.Enabled=$false;$choose.Enabled=$false;$save.Enabled=$false;$clear.Enabled=$false
  $proc=$null
  try{
+  if($action -eq 'inspect'){$script:ready=$false}
   $status.Text='Выполняется проверка…';$status.Refresh()
   $data=[ordered]@{action=$action;key=if($action -eq 'connectivity'){''}else{$key.Text};public_pem=if($action -eq 'connectivity'){''}else{$script:pem}}
   $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Join-Path $PSScriptRoot 'Premium-Diagnostic-Core.exe'
   $info.WorkingDirectory=$PSScriptRoot;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
   $info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+  # Use primitive strings only and explicit BOM-free UTF-8 bytes. Windows PowerShell
+  # Get-Content can attach ETS properties to strings, which ConvertTo-Json may serialize.
+  $json=ConvertTo-Json -InputObject $data -Compress -Depth 3
+  $check=ConvertFrom-Json -InputObject $json -ErrorAction Stop
+  foreach($field in @('action','key','public_pem')){if($check.$field -isnot [string]){throw 'Invalid local JSON field type'}}
+  $bytes=[Text.UTF8Encoding]::new($false).GetBytes($json)
   $proc=[Diagnostics.Process]::Start($info)
   $stdout=$proc.StandardOutput.ReadToEndAsync();$stderr=$proc.StandardError.ReadToEndAsync()
-  $proc.StandardInput.Write(($data|ConvertTo-Json -Compress));$proc.StandardInput.Close()
+  $pipe=$proc.StandardInput.BaseStream
+  try{$pipe.Write($bytes,0,$bytes.Length);$pipe.Flush()}finally{$pipe.Close()}
   if(!$proc.WaitForExit(25000)){$proc.Kill();[void]$proc.WaitForExit(5000);throw 'Timeout'}
   if($proc.ExitCode -ne 0){throw 'Core failed'}
   $raw=$stdout.GetAwaiter().GetResult()|ConvertFrom-Json -ErrorAction Stop
@@ -49,6 +57,7 @@ function Invoke-Check([string]$action) {
   if($action -eq 'inspect'){$script:ready=($raw.status -eq 'ready_for_explicit_account_request')}
   switch($raw.status){
    'gateway_public_key_missing_or_invalid' {$status.Text='Формат Premium распознан. Доверенный ключ шлюза отсутствует или некорректен; запрос НЕ отправлен.'}
+   'invalid_input' {$script:ready=$false;$status.Text='Ядро не приняло входной JSON. Запрос не отправлен.'}
    'unsupported_or_invalid_key' {$status.Text='Формат ключа не распознан как поддерживаемый современный Premium.'}
    'connectivity_checked' {$status.Text="DNS: $($raw.dns_ok); TCP: $($raw.tcp_ok). Это не проверка авторизации."}
    'ready_for_explicit_account_request' {$status.Text='Формат ключа и RSA PEM корректны. Подлинность PEM должна быть подтверждена вами.'}
@@ -56,7 +65,7 @@ function Invoke-Check([string]$action) {
    'api_rejected' {$status.Text="Шлюз вернул ошибку API: $($raw.api_status)."}
    default {$status.Text="Результат: $($raw.status). Сохраните отчёт."}
   }
- }catch{$status.Text='Ошибка запуска или получения диагностического результата. Ключ в отчёт не записан.'}
+ }catch{$script:ready=$false;$status.Text='Ошибка запуска или получения диагностического результата. Ключ в отчёт не записан.'}
  finally{
   if($proc){$proc.Dispose()}
   $inspect.Enabled=$true;$connect.Enabled=$true;$choose.Enabled=$true;$save.Enabled=$true;$clear.Enabled=$true;$account.Enabled=$script:ready
@@ -69,7 +78,7 @@ $choose.Add_Click({
   if($d.ShowDialog($form) -ne 'OK'){return}
   $script:pem='';$script:ready=$false;$account.Enabled=$false
   if((Get-Item -LiteralPath $d.FileName).Length -gt 32768){throw 'Size'}
-  $script:pem=Get-Content -LiteralPath $d.FileName -Raw -Encoding UTF8
+  $script:pem=[IO.File]::ReadAllText($d.FileName,[Text.UTF8Encoding]::new($false))
   $profileLabel.Text='PEM выбран локально. Требуется проверка формата.'
  }catch{$profileLabel.Text='Не удалось прочитать PEM.'}finally{$d.Dispose()}
 })
