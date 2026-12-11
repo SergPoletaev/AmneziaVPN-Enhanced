@@ -25,6 +25,8 @@ $report = [ordered]@{
     artifact_id = 16479504396
     checksum = $false
     existing_service_guard = $false
+    guard_script_error = $false
+    service_error = $null
     clean_install = $false
     service_start = $false
     service_stop = $false
@@ -104,7 +106,8 @@ try {
         (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'enhanced\.blocked|installation blocked|existing installation will not be removed') {
         throw 'Existing-service guard was not conclusively observed'
     }
-    $report.existing_service_guard = $true
+    $report.guard_script_error = ($negativeLog -match 'TypeError|Exception while loading the component script')
+    $report.existing_service_guard = (!$report.guard_script_error -and $negative -ne 0)
     $report.blocked_install_exit = $negative
     Save-Report
     & sc.exe delete $service | Out-Host
@@ -123,15 +126,35 @@ try {
     $report.clean_install = $true
     $report.service_running_after_install = ((Get-TestService $service).Status -eq 'Running')
     Save-Report
-    Start-Service -Name $service
-    (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
-    $report.service_start = $true
-    Stop-Service -Name $service
-    (Get-TestService $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-    $report.service_stop = $true
-    Start-Service -Name $service
-    (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
-    $report.service_restart = $true
+    try {
+        Start-Service -Name $service
+        (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        $report.service_start = $true
+        # SCM can report Running before accepting service controls.
+        $ready = $false
+        for ($i=0; $i -lt 30; $i++) {
+            $s = Get-TestService $service
+            if ($s -and $s.Status -eq 'Running' -and $s.CanStop) { $ready = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        & sc.exe queryex $service | Out-Host
+        if (!$ready) { throw 'SCM did not report STOP acceptance within 30 seconds' }
+        $report.service_stop_accepted = $true
+        Start-Sleep -Seconds 2
+        $stopOutput = (& sc.exe stop $service 2>&1 | Out-String)
+        $stopCode = $LASTEXITCODE
+        $stopOutput | Out-Host
+        $report.service_stop_exit = $stopCode
+        if ($stopCode -ne 0) { throw "sc stop failed: $stopCode" }
+        (Get-TestService $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        $report.service_stop = $true
+        Start-Service -Name $service
+        (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        $report.service_restart = $true
+    } catch {
+        $report.service_error = $_.Exception.Message
+        Write-Warning $report.service_error
+    }
     Save-Report
 
     $existing = @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue | Where-Object Path -eq $client)
@@ -139,14 +162,22 @@ try {
     else { $p = $existing[0] }
     Start-Sleep -Seconds 15
     $p.Refresh()
-    if ($p.HasExited) { throw "Client exited unexpectedly: $($p.ExitCode)" }
-    $report.client_process_survived = $true
+    if ($p.HasExited) {
+        $report.client_error = "Client exited unexpectedly: $($p.ExitCode)"
+        Write-Warning $report.client_error
+    } else {
+        $report.client_process_survived = $true
+    }
     Save-Report
     # This is a process survival test, not graceful GUI exit.
     foreach ($p in @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue)) {
         if ($p.Path -ne $client) { throw 'Unexpected client process' }
         Stop-Process -Id $p.Id -Force
         $p.WaitForExit(10000) | Out-Null
+    }
+    $serviceLog = Join-Path $env:ProgramData 'AmneziaVPN\log\AmneziaVPN-service.log'
+    if (Test-Path -LiteralPath $serviceLog) {
+        Get-Content -LiteralPath $serviceLog -Tail 150 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-log-before-purge.txt')
     }
     $code = Invoke-Bounded $maintenance '--default-answer --confirm-command purge' 'uninstall' 240
     if ($code -ne 0) { throw 'Maintenance tool purge failed' }
@@ -167,7 +198,9 @@ try {
         (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
         (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
     $report.uninstall = $true
-    $report.passed = $true
+    $report.passed = ($report.existing_service_guard -and $report.service_start -and
+        $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
+    if (!$report.passed) { throw 'One or more runtime gates failed; see individual results' }
 } catch {
     $report.error = $_.Exception.Message
     throw
@@ -178,6 +211,18 @@ try {
             & sc.exe delete $service | Out-Host
         }
     }
+    try {
+        & sc.exe queryex $service 2>&1 | Out-File -Encoding utf8 (Join-Path $evidence 'sc-final.txt')
+        $since = (Get-Date).AddMinutes(-15)
+        Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'AmneziaVPN' } |
+            Select-Object TimeCreated, Id, LevelDisplayName, Message |
+            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-events.json')
+        $log = Join-Path $env:ProgramData 'AmneziaVPN\log\AmneziaVPN-service.log'
+        if (Test-Path -LiteralPath $log) {
+            Get-Content -LiteralPath $log -Tail 150 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-log-tail.txt')
+        }
+    } catch { Write-Warning "Diagnostic capture: $($_.Exception.Message)" }
     $report.finished_utc = [DateTime]::UtcNow.ToString('o')
     Save-Report
     $report | ConvertTo-Json -Depth 5 | Out-Host

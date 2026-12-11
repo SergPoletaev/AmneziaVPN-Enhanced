@@ -32,13 +32,13 @@ REPLACEMENT = '''    if (runningOnWindows()) {
             QMessageBox.warning("enhanced.blocked", "Enhanced RC3 - installation blocked",
                 "An Amnezia installation/service exists or could not be ruled out. Use a clean disposable Windows VM. Existing installation will not be removed.",
                 QMessageBox.Ok);
-            installer.setCancelled();
+            installer.setCanceled();
             return;
         }
         if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC3 - TEST VM ONLY",
             "Unsigned experimental build. Production Premium configuration is absent. Install only in a clean disposable Windows VM with a snapshot. Continue?",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)) {
-            installer.setCancelled();
+            installer.setCanceled();
             return;
         }
     }
@@ -55,7 +55,7 @@ def main(root):
     old = path.read_bytes().decode("utf-8")
     if old.count(ANCHOR) != 1:
         raise RuntimeError("Unexpected installer source")
-    path.write_bytes(old.replace(ANCHOR, REPLACEMENT).encode("utf-8"))
+    path.write_bytes(old.replace(ANCHOR, REPLACEMENT).replace("installer.setCancelled();", "installer.setCanceled();").encode("utf-8"))
     git(root, "add", "--", PATH)
     if git(root, "diff", "--cached", "--name-only") != PATH:
         raise RuntimeError("Installer guard scope mismatch")
