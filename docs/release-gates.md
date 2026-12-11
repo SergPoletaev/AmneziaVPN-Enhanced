@@ -46,3 +46,7 @@ RC7 [48818074254](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/ru
 - Тестировать уже собранные артефакты повторно без компиляции. Хранить только нужные EXE и ограниченную диагностику; не публиковать секреты, пользовательские конфиги, ключи, токены и необработанные сетевые журналы.
 - На крупный блок — одна плановая Windows-сборка с кэшем Conan, регрессиями и отдельным runtime smoke; не перезапускать успешные тяжёлые задачи ради косметики.
 - Никакого заранее гарантированного количества итераций: дефекты безопасности, установщика и сетевой части являются стоп-факторами.
+
+## RC8 migration gate update — 2026-12-11
+
+RC8 [48846952936](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48846952936) passed 3/3 jobs, all 18 selected offline subscription cases and the full system/route gate. Stage15 live account_info passed independently with official VPN connected. The exact RC8 artifact was reused in [migration rehearsal 48855770828](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48855770828): real official install -> RC8 -> official reinstall, verified signature/hash, synthetic marker retained at all checkpoints, original executable and service restored. See stage17/README-RU.md. No actual subscription restore, tunnel, LAN, DNS or working-PC approval. Do not repeat the completed CI tests or remove the existing installation guard without a separate validated local recovery plan.
