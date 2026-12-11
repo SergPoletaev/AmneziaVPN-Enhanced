@@ -26,3 +26,20 @@
                 }
             }
 
+            ListItemType {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                visible: Qt.platform.os === "windows"
+                enabled: root.pageEnabled && !ConnectionController.isConnected &&
+                         !ConnectionController.isConnectionInProgress && IpSplitTunnelingController.routeMode === 2
+                text: qsTr("Synchronize managed rules automatically")
+                subtitle: qsTr("Only after a successful download and when VPN is disconnected.")
+                onClicked: IpSplitTunnelingController.ruAutoSync = !IpSplitTunnelingController.ruAutoSync
+                SwitchType {
+                    focusPolicy: Qt.NoFocus
+                    checked: IpSplitTunnelingController.ruAutoSync
+                    onToggled: IpSplitTunnelingController.ruAutoSync = checked
+                }
+            }
+

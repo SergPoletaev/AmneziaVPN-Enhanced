@@ -7,7 +7,14 @@
     "Download compact IPv4 database": "Загрузить компактную базу IPv4",
     "Download full IPv4 database": "Загрузить полную базу IPv4",
     "Preview and merge cached database": "Проверить и добавить базу",
-    "Merge Russian database?": "Добавить российскую базу?"
+    "Merge Russian database?": "Добавить российскую базу?",
+    "Preview and synchronize cached database": "Проверить и синхронизировать базу",
+    "Synchronize Russian database?": "Синхронизировать российскую базу?",
+    "Remove managed database": "Удалить управляемую базу",
+    "Remove managed database?": "Удалить управляемую базу?",
+    "Manual rules will be retained.": "Ручные правила сохранятся.",
+    "Synchronize managed rules automatically": "Автоматически синхронизировать правила",
+    "Only after a successful download and when VPN is disconnected.": "Только после успешной загрузки и при отключённом VPN."
   },
   "IpSplitTunnelingUiController": {
     "Cached: %1 rules; %2": "В кэше: %1 правил; %2",
@@ -18,6 +25,12 @@
     "Disconnect VPN, select Directly, and enable dynamic domains for the domain database.": "Отключите VPN, выберите «Напрямую», а для доменной базы включите динамические домены.",
     "Database: %1; rules: %2; new: %3. Existing rules remain. Listed destinations may bypass VPN after reconnecting. Only merge if you trust this source.": "База: %1; правил: %2; новых: %3. Текущие правила сохранятся. После подключения указанные адреса могут идти мимо VPN. Добавляйте только если доверяете источнику.",
     "Database or connection state changed. Preview again.": "База или состояние подключения изменились. Повторите проверку.",
-    "Database merged. Existing rules were retained.": "База добавлена. Текущие правила сохранены."
+    "Database merged. Existing rules were retained.": "База добавлена. Текущие правила сохранены.",
+    "Database: %1; add: %2; remove managed: %3; retain manual: %4. Destinations may bypass VPN after reconnecting. Continue only if you trust this source.": "База: %1; добавить: %2; удалить управляемых: %3; сохранить ручных: %4. После подключения указанные адреса могут идти мимо VPN. Продолжайте только если доверяете источнику.",
+    "Managed database synchronized. Manual rules retained.": "База синхронизирована. Ручные правила сохранены.",
+    "Apply the selected database while disconnected before enabling automatic synchronization.": "Сначала примените выбранную базу при отключённом VPN.",
+    "Automatic synchronization rejected; previous managed rules retained.": "Автосинхронизация отклонена; прежние управляемые правила сохранены.",
+    "Disconnect VPN and select Directly before removing the managed database.": "Отключите VPN и выберите «Напрямую», прежде чем удалять управляемую базу.",
+    "Managed database removed. Manual rules retained.": "Управляемая база удалена. Ручные правила сохранены."
   }
 }

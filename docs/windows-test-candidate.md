@@ -1,4 +1,4 @@
-# Enhanced RC2 — Windows x64 — TEST VM ONLY
+# Enhanced RC3 — Windows x64 — TEST VM ONLY
 
 **Not an official AmneziaVPN release. Unsigned. Do not install on your working PC or over an existing VPN client.** No production Premium endpoints or keys were supplied. This is a packaging and runtime-test candidate, not a stable release.
 
@@ -15,7 +15,7 @@ The native routing fixes and optional domain engine passed CI run [48667560142](
 
 The IFW guard refuses installation if an existing Amnezia executable, maintenance tool, active client, or matching service is detected, or if the service query is inconclusive. It is not an isolation boundary; the candidate retains the upstream service and application identities. The guard itself has not yet been executed in a Windows VM.
 
-RU cache refresh and explicit merging are included in RC2; managed deletion/synchronization and broader ASM parity are not implemented. Test cache refresh, validation and merge separately; do not assume geographic accuracy. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
+RU cache refresh and explicit merging are included in RC3; managed deletion/synchronization and broader ASM parity are not implemented. Test cache refresh, validation and merge separately; do not assume geographic accuracy. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
 
 ## Source
 

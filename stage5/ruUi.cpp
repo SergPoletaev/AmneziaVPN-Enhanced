@@ -19,6 +19,7 @@ QByteArray ruRead(int profile)
 void IpSplitTunnelingUiController::initializeRuDatabase(ConnectionUiController *connection)
 {
     m_ruConnection = connection;
+    connect(connection, &ConnectionUiController::connectionStateChanged, this, &IpSplitTunnelingUiController::tryPendingRuSync);
     QSettings settings;
     const int profile = settings.value("Enhanced/ruProfile", 0).toInt();
     m_ruProfile = enhanced::ru::fileName(profile).isEmpty() ? 0 : profile;
@@ -62,6 +63,7 @@ void IpSplitTunnelingUiController::refreshRuIfDue()
 void IpSplitTunnelingUiController::refreshRuDatabase(int profile)
 {
     if (!m_ruNetwork || m_ruBusy || enhanced::ru::fileName(profile).isEmpty()) return;
+    m_ruPendingProfile = -1;
     m_ruProfile = profile;
     QSettings().setValue("Enhanced/ruProfile", profile);
     m_ruPreviewHash.clear();
@@ -109,10 +111,12 @@ void IpSplitTunnelingUiController::refreshRuDatabase(int profile)
         updateRuStatus();
         if (ok) {
             m_ruStatus += tr("; filtered: %1").arg(data.skipped);
+            if (ruAutoSync()) m_ruPendingProfile = profile;
         } else {
             m_ruStatus += tr("; refresh failed, previous cache retained");
         }
         emit ruDatabaseChanged();
+        tryPendingRuSync();
     });
 }
 
@@ -136,15 +140,16 @@ QString IpSplitTunnelingUiController::previewRuDatabase()
         emit errorOccurred(tr("No validated database in cache"));
         return {};
     }
-    QSet<QString> existing;
-    for (const auto &row : m_ipSplitTunnelingController->getCurrentSites()) existing.insert(row.first);
-    qsizetype additions = 0;
-    for (auto it = data.rules.cbegin(); it != data.rules.cend(); ++it)
-        if (!existing.contains(it.key())) ++additions;
+    const auto manual = m_ipSplitTunnelingController->ruManualSites();
+    m_ruPreviewState = m_ipSplitTunnelingController->ruManagedState();
+    m_ruPreviewManual = QJsonDocument::fromVariant(manual).toJson(QJsonDocument::Compact);
+    const auto old = enhanced::ru::decodeManaged(m_ruPreviewState);
+    const auto next = enhanced::ru::synchronize(old, m_ruProfile, data.rules.keys());
+    const auto diff = enhanced::ru::delta(manual, old, next, isDynamicDomainRoutingEnabled());
     m_ruPreviewHash = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
     m_ruPreviewProfile = m_ruProfile;
-    return tr("Database: %1; rules: %2; new: %3. Existing rules remain. Listed destinations may bypass VPN after reconnecting. Only merge if you trust this source.")
-        .arg(enhanced::ru::fileName(m_ruProfile)).arg(data.rules.size()).arg(additions);
+    return tr("Database: %1; add: %2; remove managed: %3; retain manual: %4. Destinations may bypass VPN after reconnecting. Continue only if you trust this source.")
+        .arg(enhanced::ru::fileName(m_ruProfile)).arg(diff.added).arg(diff.removed).arg(diff.manual);
 }
 
 void IpSplitTunnelingUiController::applyRuDatabase()
@@ -156,14 +161,75 @@ void IpSplitTunnelingUiController::applyRuDatabase()
     }
     const auto raw = ruRead(m_ruProfile);
     const auto hash = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
-    const bool matches = hash == m_ruPreviewHash;
+    const bool matches = hash == m_ruPreviewHash &&
+        m_ruPreviewState == m_ipSplitTunnelingController->ruManagedState() &&
+        m_ruPreviewManual == QJsonDocument::fromVariant(m_ipSplitTunnelingController->ruManualSites()).toJson(QJsonDocument::Compact);
     m_ruPreviewHash.clear();
     const auto data = enhanced::ru::parse(raw, m_ruProfile);
     if (!matches || !data.valid || data.rules.size() < 100) {
         emit errorOccurred(tr("Database or connection state changed. Preview again."));
         return;
     }
-    m_ipSplitTunnelingController->addSites(data.rules, false);
+    const auto next = enhanced::ru::synchronize(enhanced::ru::decodeManaged(m_ruPreviewState), m_ruProfile, data.rules.keys());
+    m_ipSplitTunnelingController->setRuManagedState(enhanced::ru::encodeManaged(next));
+    m_ruPendingProfile = -1;
     updateModel();
-    emit finished(tr("Database merged. Existing rules were retained."));
+    emit finished(tr("Managed database synchronized. Manual rules retained."));
+}
+
+bool IpSplitTunnelingUiController::ruAutoSync() const
+{
+    const auto state = enhanced::ru::decodeManaged(m_ipSplitTunnelingController->ruManagedState());
+    return state.profile == m_ruProfile && state.automatic;
+}
+
+bool IpSplitTunnelingUiController::ruManagedActive() const
+{
+    return enhanced::ru::decodeManaged(m_ipSplitTunnelingController->ruManagedState()).profile >= 0;
+}
+
+void IpSplitTunnelingUiController::setRuAutoSync(bool enabled)
+{
+    auto state = enhanced::ru::decodeManaged(m_ipSplitTunnelingController->ruManagedState());
+    if (!m_ruConnection || !m_ruConnection->canEditRouting() ||
+        m_ipSplitTunnelingController->getRouteMode() != amnezia::RouteMode::VpnAllExceptSites ||
+        state.profile != m_ruProfile || state.profile < 0 || (enabled && !ruApplyAllowed())) {
+        emit errorOccurred(tr("Apply the selected database while disconnected before enabling automatic synchronization."));
+        emit ruDatabaseChanged();
+        return;
+    }
+    state.automatic = enabled;
+    m_ruPendingProfile = -1;
+    m_ipSplitTunnelingController->setRuManagedState(enhanced::ru::encodeManaged(state));
+    emit ruDatabaseChanged();
+}
+
+void IpSplitTunnelingUiController::tryPendingRuSync()
+{
+    if (m_ruPendingProfile != m_ruProfile || !ruAutoSync() || !ruApplyAllowed()) return;
+    const auto data = enhanced::ru::parse(ruRead(m_ruProfile), m_ruProfile);
+    auto state = enhanced::ru::decodeManaged(m_ipSplitTunnelingController->ruManagedState());
+    m_ruPendingProfile = -1;
+    if (!data.valid || data.rules.size() < 100 || data.rules.size() * 2 < state.rules.size()) {
+        emit errorOccurred(tr("Automatic synchronization rejected; previous managed rules retained."));
+        return;
+    }
+    state = enhanced::ru::synchronize(state, m_ruProfile, data.rules.keys());
+    m_ipSplitTunnelingController->setRuManagedState(enhanced::ru::encodeManaged(state));
+    updateModel();
+    emit finished(tr("Managed database synchronized. Manual rules retained."));
+}
+
+void IpSplitTunnelingUiController::removeManagedRuDatabase()
+{
+    if (!m_ruConnection || !m_ruConnection->canEditRouting() || m_ruBusy ||
+        m_ipSplitTunnelingController->getRouteMode() != amnezia::RouteMode::VpnAllExceptSites) {
+        emit errorOccurred(tr("Disconnect VPN and select Directly before removing the managed database."));
+        return;
+    }
+    m_ruPendingProfile = -1;
+    m_ruPreviewHash.clear();
+    m_ipSplitTunnelingController->setRuManagedState({});
+    updateModel();
+    emit finished(tr("Managed database removed. Manual rules retained."));
 }

@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify pinned source integration
         run: |
@@ -77,6 +77,9 @@ jobs:
       - name: Integrate Russian database manager
         if: steps.mode.outputs.domain == 'true' && steps.mode.outputs.bulk == 'true'
         run: python3 stage5/integrate.py candidate
+      - name: Integrate managed database ownership
+        if: steps.mode.outputs.domain == 'true' && steps.mode.outputs.bulk == 'true'
+        run: python3 stage6/integrate.py candidate
       - name: Install Qt for isolated bulk tests
         if: steps.mode.outputs.bulk == 'true'
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qt6-base-dev
@@ -131,6 +134,12 @@ jobs:
         shell: pwsh
         run: |
           python stage5/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Integrate managed database ownership
+        if: needs.audit.outputs.domain == 'true' && needs.audit.outputs.bulk == 'true'
+        shell: pwsh
+        run: |
+          python stage6/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Apply test installer guard
         if: needs.audit.outputs.package == 'true'
@@ -229,7 +238,7 @@ jobs:
         working-directory: candidate
         shell: pwsh
         run: |
-          ctest --test-dir deploy/build/client/tests -C Release -R '^EnhancedRuDatabaseTest$' --no-tests=error --output-on-failure
+          ctest --test-dir deploy/build/client/tests -C Release -R '^EnhancedRu(Database|Managed)Test --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run all domain routing test suites
         if: needs.audit.outputs.domain == 'true'
@@ -253,8 +262,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc2_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC2 - TEST VM ONLY"
+          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc3_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC3 - TEST VM ONLY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -275,7 +284,72 @@ jobs:
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: Enhanced-5.1.1.10-rc2-Windows-x64-VM-ONLY
+          name: Enhanced-5.1.1.10-rc3-Windows-x64-VM-ONLY
+          path: package-output/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Print diagnostics without artifact storage
+        if: failure()
+        shell: pwsh
+        run: |
+          $paths = @(
+            'candidate/deploy/build/CMakeFiles/CMakeConfigureLog.yaml',
+            'candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log'
+          )
+          foreach ($path in $paths) {
+            if (Test-Path $path) {
+              Write-Host "--- $path ---"
+              Get-Content $path -Tail 150
+            }
+          }
+ --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run all domain routing test suites
+        if: needs.audit.outputs.domain == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $json = ctest --test-dir deploy/build/client/tests -C Release --show-only=json-v1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tests = ($json | Out-String | ConvertFrom-Json).tests.name
+          $expected = @('DomainRoutingTest', 'DomainRouteMonitorTest', 'DomainRoutingOwnershipTest', 'DomainRoutingQmlTest')
+          foreach ($test in $expected) {
+            if ($tests -notcontains $test) { throw "Missing test: $test" }
+          }
+          ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package unsigned Windows x64 test installer
+        if: needs.audit.outputs.package == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
+          if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
+          $ifw = $tools[0].Directory.Parent.FullName
+          $name = 'AmneziaVPN-Enhanced_5.1.1.10-rc3_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=AmneziaVPN Enhanced RC3 - TEST VM ONLY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
+          if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
+          $out = Join-Path (Split-Path $PWD.Path -Parent) 'package-output'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          Copy-Item -LiteralPath $exe.FullName -Destination $out
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe.FullName).Hash.ToLowerInvariant()
+          "$hash  $($exe.Name)" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
+          $candidateTree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; premium_verified = $false; runtime_verified = $false; release_approved = $false }
+          $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
+          python -c "import subprocess, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','diff','--binary','c71e65d9cd04cbfcd58de4f3df22d63808996c63','HEAD']))" "$out/source-changes.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item ../docs/windows-test-candidate.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../LICENSE "$out/LICENSE.txt"
+      - name: Upload only the test installer and evidence
+        if: needs.audit.outputs.package == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Enhanced-5.1.1.10-rc3-Windows-x64-VM-ONLY
           path: package-output/
           if-no-files-found: error
           retention-days: 7

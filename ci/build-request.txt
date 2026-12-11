@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-11-rc2-moc-regression-fix
+request=2026-12-11-rc3-managed-ru-sync

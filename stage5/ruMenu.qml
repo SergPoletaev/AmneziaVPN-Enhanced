@@ -22,7 +22,7 @@
             }
         }
         PopupMenuItemType {
-            text: qsTr("Preview and merge cached database")
+            text: qsTr("Preview and synchronize cached database")
             enabled: root.pageEnabled && !ConnectionController.isConnected &&
                      !ConnectionController.isConnectionInProgress &&
                      IpSplitTunnelingController.routeMode === 2
@@ -30,11 +30,24 @@
                 ruMenu.close()
                 var description = IpSplitTunnelingController.previewRuDatabase()
                 if (description.length > 0) {
-                    Dialogs.askQuestion(qsTr("Merge Russian database?"), description,
+                    Dialogs.askQuestion(qsTr("Synchronize Russian database?"), description,
                         qsTr("Continue"), qsTr("Cancel"),
                         function() { IpSplitTunnelingController.applyRuDatabase() },
                         function() {})
                 }
+            }
+        }
+        PopupMenuItemType {
+            text: qsTr("Remove managed database")
+            destructive: true
+            enabled: IpSplitTunnelingController.ruManagedActive && !ConnectionController.isConnected &&
+                     !ConnectionController.isConnectionInProgress && IpSplitTunnelingController.routeMode === 2
+            onClicked: {
+                ruMenu.close()
+                Dialogs.askQuestion(qsTr("Remove managed database?"), qsTr("Manual rules will be retained."),
+                    qsTr("Continue"), qsTr("Cancel"),
+                    function() { IpSplitTunnelingController.removeManagedRuDatabase() },
+                    function() {})
             }
         }
     }

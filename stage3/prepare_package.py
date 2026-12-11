@@ -29,13 +29,13 @@ REPLACEMENT = '''    if (runningOnWindows()) {
             }
         }
         if (blocked) {
-            QMessageBox.warning("enhanced.blocked", "Enhanced RC2 - installation blocked",
+            QMessageBox.warning("enhanced.blocked", "Enhanced RC3 - installation blocked",
                 "An Amnezia installation/service exists or could not be ruled out. Use a clean disposable Windows VM. Existing installation will not be removed.",
                 QMessageBox.Ok);
             installer.setCancelled();
             return;
         }
-        if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC2 - TEST VM ONLY",
+        if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC3 - TEST VM ONLY",
             "Unsigned experimental build. Production Premium configuration is absent. Install only in a clean disposable Windows VM with a snapshot. Continue?",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)) {
             installer.setCancelled();
