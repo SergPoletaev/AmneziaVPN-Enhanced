@@ -202,28 +202,34 @@ try {
                 }
             }
         }
+        $oldLog = Join-Path $target 'InstallationLog.txt'
+        Set-Content -LiteralPath $oldLog -Value 'synthetic-existing-installation-log' -Encoding ascii
         $beforeInventory = @(Get-FixtureInventory)
-        if ($beforeInventory.Count -ne 1 -or $beforeInventory[0].name -ne 'foreign-install-marker.txt') {
+        if ($beforeInventory.Count -ne 2 -or @($beforeInventory | Where-Object name -eq 'foreign-install-marker.txt').Count -ne 1 -or @($beforeInventory | Where-Object name -eq 'InstallationLog.txt').Count -ne 1) {
             throw 'Unexpected fixture before installer invocation'
         }
         Assert-Refused 'blocked-directory'
         $afterInventory = @(Get-FixtureInventory)
         $markerIntact = ($afterInventory | Where-Object {
             $_.name -eq 'foreign-install-marker.txt' -and !$_.directory -and !$_.reparse_point -and
-            $_.sha256 -eq $beforeInventory[0].sha256
+            $_.sha256 -eq (@($beforeInventory | Where-Object name -eq 'foreign-install-marker.txt')[0].sha256)
+        } | Measure-Object).Count -eq 1
+        $oldLogIntact = ($afterInventory | Where-Object {
+            $_.name -eq 'InstallationLog.txt' -and !$_.directory -and !$_.reparse_point -and
+            $_.sha256 -eq (@($beforeInventory | Where-Object name -eq 'InstallationLog.txt')[0].sha256)
         } | Measure-Object).Count -eq 1
         $servicesAbsent = (!(Get-TestService $service) -and !(Get-TestService $tunnel))
         $sameInventory = (($beforeInventory | ConvertTo-Json -Depth 4 -Compress -AsArray) -ceq
                           ($afterInventory | ConvertTo-Json -Depth 4 -Compress -AsArray))
         $report.directory_guard_detail = [ordered]@{
             before=$beforeInventory; after=$afterInventory; marker_intact=$markerIntact
-            services_absent=$servicesAbsent; inventory_unchanged=$sameInventory
+            existing_log_intact=$oldLogIntact; services_absent=$servicesAbsent; inventory_unchanged=$sameInventory
         }
-        $report.directory_guard = ($markerIntact -and $servicesAbsent -and $sameInventory)
+        $report.directory_guard = ($markerIntact -and $oldLogIntact -and $servicesAbsent -and $sameInventory)
         $report.extended_guard = ($report.tunnel_guard -and $report.directory_guard)
         Save-Report
         $report.directory_guard_detail | ConvertTo-Json -Depth 6 | Out-Host
-        if (!$markerIntact -or !$servicesAbsent -or
+        if (!$markerIntact -or !$oldLogIntact -or !$servicesAbsent -or
             (Test-Path -LiteralPath $client) -or (Test-Path -LiteralPath $serviceExe) -or
             (Test-Path -LiteralPath $maintenance)) {
             throw 'Existing directory or service was materially changed; refusing positive test'
@@ -239,6 +245,7 @@ try {
             Write-Warning 'Strict directory preservation gate failed; synthetic fixture retained for runner lifetime. Continuing independent positive checks.'
         } else {
             Remove-Item -LiteralPath $marker
+            Remove-Item -LiteralPath $oldLog
             Remove-Item -LiteralPath $target
         }
         if (Test-Path -LiteralPath $target) { throw 'Target is not clean after fixture test' }

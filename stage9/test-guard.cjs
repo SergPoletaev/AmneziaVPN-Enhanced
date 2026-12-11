@@ -5,9 +5,14 @@ const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "preflight.js"), "utf8");
 function run(opts = {}) {
     const calls = [];
+    const settings = {};
+    let canceled = false;
     const context = {installer: {
         value(k) { return k === "RootDir" ? (opts.root === "" ? "" : "C:/") : "C:/Program Files/AmneziaVPN"; },
-        fileExists(p) { return (opts.files || []).includes(p); },
+        fileExists(p) { return p === "C:/Users/test/AppData/Local/Temp" || (opts.files || []).includes(p); },
+        environmentVariable(k) { return k === "TEMP" ? "C:/Users/test/AppData/Local/Temp" : ""; },
+        setValue(k,v) { settings[k]=v; },
+        setCanceled() { canceled=true; },
         execute(exe, args) {
             calls.push([exe, args]);
             if (exe === "sc.exe") return ["", opts.service === args[1] ? 0 : opts.scCode ?? 1060];
@@ -16,8 +21,16 @@ function run(opts = {}) {
     }};
     vm.createContext(context);
     vm.runInContext(source, context);
-    context.enhancedPreflight(opts.checkTarget !== false);
+    try {
+        context.enhancedPreflight(opts.checkTarget !== false);
+    } catch(e) {
+        assert.equal(canceled, true);
+        assert.match(settings.LogFileName, /^C:\/Users\/test\/AppData\/Local\/Temp\/AmneziaVPN-Enhanced-refused-[0-9]+-[0-9]+\.log$/);
+        throw e;
+    }
     assert.equal(calls.length, 4);
+    assert.equal(settings.LogFileName, undefined);
+    assert.equal(canceled, false);
 }
 run();
 for (const opts of [
@@ -49,7 +62,10 @@ if (process.argv[2]) {
         let operations = 0;
         const ctx = {installer: {
             value(k) { return k === "RootDir" ? "C:/" : "C:/Program Files/AmneziaVPN"; },
-            fileExists() { return false; },
+            fileExists(p) { return p === "C:/Temp"; },
+            environmentVariable(k) { return k === "TEMP" ? "C:/Temp" : ""; },
+            setValue(k,v) { if(k==="LogFileName") assert.match(v,/^C:\/Temp\//); },
+            setCanceled() {},
             execute(exe, args) { return exe === "sc.exe" ? ["", args[1] === blocked ? 0 : 1060] : ["INFO: no tasks", 0]; }
         }, component: {createOperations() { operations++; }}, systemInfo:{kernelType:"winnt"}};
         vm.createContext(ctx);
@@ -57,5 +73,5 @@ if (process.argv[2]) {
         assert.throws(() => ctx.Component.prototype.createOperations(), /ENHANCED_PREFLIGHT_BLOCKED/);
         assert.equal(operations, 0);
     }
-    console.log("Integrated installer scripts parsed; both foreign service sentinels blocked before component.createOperations()");
+    console.log("Integrated installer scripts parsed; both foreign service sentinels blocked before component.createOperations(); refusal log redirected");
 }

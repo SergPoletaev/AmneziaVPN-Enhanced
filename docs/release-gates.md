@@ -2,7 +2,7 @@
 
 ## Текущая точка: RC5
 
-RC5 [48777088292](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48777088292) passed all three CI jobs and the basic runtime smoke. The next [extended validation](rc5-extended-validation.md) uses the same binary; network, complete UI, Premium and real migration remain unverified. Do not request a new build merely for documentation.
+RC5 [48777088292](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48777088292) passed all three CI jobs and the basic runtime smoke. The [extended validation](rc5-extended-validation.md) confirmed IPC and synthetic settings preservation but found a refusal-log write into a pre-existing directory. A source correction is staged for the next package; unchanged RC5 retains this limitation. Network, complete UI, Premium and real migration remain unverified. Do not request a new build merely for documentation.
 
 ## Блок A — единый функциональный кандидат RC5
 

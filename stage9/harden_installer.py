@@ -37,14 +37,14 @@ def main(root):
         if (QMessageBox.Ok !== QMessageBox.warning("enhanced.vm", "Enhanced RC5 - TEST VM ONLY",
             "Unsigned experimental build. Use only a clean disposable Windows VM. Continue?",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)) {
-            throw new Error("ENHANCED_PREFLIGHT_BLOCKED: user declined");
+            enhancedRefuse("user declined");
         }
     }
 
 ''' + control[end:]
     # The legacy automatic removal branch must never run for this Windows RC.
     control = replace(control, "        if (appInstalled()) {\n            if (QMessageBox.Ok",
-                      "        if (runningOnWindows() && appInstalled()) {\n            throw new Error(\"ENHANCED_PREFLIGHT_BLOCKED: existing installation detected again\");\n        }\n        if (!runningOnWindows() && appInstalled()) {\n            if (QMessageBox.Ok")
+                      "        if (runningOnWindows() && appInstalled()) {\n            enhancedRefuse(\"existing installation detected again\");\n        }\n        if (!runningOnWindows() && appInstalled()) {\n            if (QMessageBox.Ok")
     write(root, CONTROL, shared + "\n" + control)
 
     component = read(root, COMPONENT)
