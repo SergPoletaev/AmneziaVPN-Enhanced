@@ -1,10 +1,13 @@
 # Consolidated release gates / Укрупнённый план выпуска
 
-## Текущая точка: RC6
+## Текущая точка: RC7
 
 RC6 [build 48800996082](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48800996082) and [runtime 48806383473](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48806383473) passed compilation, eight regression suites, synthetic repository backup roundtrip and full extended runtime gate on the same installer. Strict directory preservation including existing log passed. Real IPC route tests verified 1,000 and 10,000 routes added/deleted, no residual routes. RPC timings: add 171/1747 ms, delete 228/1672 ms. Actual tunnel, full UI, Premium, migration and comparative 50k live test remain unverified. Local test kit is in stage13; portable rollback export uses the pinned upstream list JSON schema, explicitly reports unsupported dynamic domain rules and keeps backups unchanged. Use the same RC6 binary, no new build. Do not request a new build merely for documentation.
 
 ## Аудит Premium и RC7
+
+RC7 [48818074254](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48818074254): 3/3 CI jobs, 17/17 selected offline subscription cases, all prior regression/backup/runtime gates passed. Exact RC7 binary retained for live testing. No real VPN/Premium verification. No rebuild for this documentation update.
+
 
 [Проверка исходников и форков](premium-integration-audit.md): найден дефект классификации при пустых legacy endpoint; исправление и 17 офлайн-тестов штатного импорта/обновления включены в RC7. Реальный Gateway и подписка остаются непроверенными, RC6 сохранён. Один объединённый build, без production-параметров в публичном CI.
 
