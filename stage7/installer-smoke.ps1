@@ -1,0 +1,184 @@
+param(
+    [Parameter(Mandatory)][string]$ArtifactDir,
+    [Parameter(Mandatory)][string]$EvidenceDir
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced') {
+    throw 'Requires the dedicated GitHub-hosted disposable Windows runner.'
+}
+$admin = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (!$admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrative permissions required' }
+$artifact = (Resolve-Path -LiteralPath $ArtifactDir).Path
+New-Item -ItemType Directory -Path $EvidenceDir -Force | Out-Null
+$evidence = (Resolve-Path -LiteralPath $EvidenceDir).Path
+$target = Join-Path $env:ProgramFiles 'AmneziaVPN'
+$client = Join-Path $target 'AmneziaVPN.exe'
+$serviceExe = Join-Path $target 'AmneziaVPN-service.exe'
+$maintenance = Join-Path $target 'maintenancetool.exe'
+$service = 'AmneziaVPN-service'
+$tunnel = 'AmneziaWGTunnel$AmneziaVPN'
+$report = [ordered]@{
+    candidate_run = 48696030921
+    candidate_commit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e'
+    artifact_id = 16479504396
+    checksum = $false
+    existing_service_guard = $false
+    clean_install = $false
+    service_start = $false
+    service_stop = $false
+    service_restart = $false
+    client_process_survived = $false
+    uninstall = $false
+    no_services_after_uninstall = $false
+    no_installed_binaries_after_uninstall = $false
+    no_processes_after_uninstall = $false
+    settings_residue_present = $null
+    tunnel_verified = $false
+    premium_verified = $false
+    passed = $false
+    error = $null
+}
+function Save-Report {
+    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'smoke-report.json') -Encoding utf8
+}
+function Invoke-Bounded([string]$exe, [string]$arguments, [string]$label, [int]$seconds) {
+    $stdout = Join-Path $evidence "$label.stdout.txt"
+    $stderr = Join-Path $evidence "$label.stderr.txt"
+    $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    if (!$p.WaitForExit($seconds * 1000)) {
+        & taskkill.exe /PID $p.Id /T /F | Out-Host
+        throw "$label timed out after $seconds seconds"
+    }
+    $p.Refresh()
+    Write-Host "$label exit code: $($p.ExitCode)"
+    foreach ($path in @($stdout, $stderr)) { Get-Content -LiteralPath $path -Tail 40 | Out-Host }
+    return $p.ExitCode
+}
+function Get-TestService([string]$name) {
+    Get-Service -Name $name -ErrorAction SilentlyContinue
+}
+function Wait-ServiceAbsent([string]$name) {
+    for ($i=0; $i -lt 30; $i++) {
+        if (!(Get-TestService $name)) { return }
+        Start-Sleep -Seconds 1
+    }
+    throw "Service still exists: $name"
+}
+function Get-ServiceRecord {
+    Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
+}
+$sentinel = $false
+try {
+    Save-Report
+    $info = Get-Content -Raw -LiteralPath (Join-Path $artifact 'build-info.json') | ConvertFrom-Json
+    if ([string]$info.run_id -ne '48696030921' -or $info.integration_commit -ne $report.candidate_commit -or $info.signed -ne $false) {
+        throw 'Artifact provenance mismatch'
+    }
+    $exe = Get-Item -LiteralPath (Join-Path $artifact 'AmneziaVPN-Enhanced_5.1.1.10-rc3_WINDOWS-X64_VM-ONLY.exe')
+    $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $line = (Get-Content -Raw -LiteralPath (Join-Path $artifact 'SHA256SUMS.txt')).Trim()
+    if ($hash -ne $info.installer_sha256 -or $line -ne "$hash  $($exe.Name)") { throw 'Installer SHA256 mismatch' }
+    $report.checksum = $true
+    $report.installer_sha256 = $hash
+    Save-Report
+
+    $x86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    if ((Test-Path -LiteralPath $target) -or ($x86 -and (Test-Path -LiteralPath (Join-Path $x86 'AmneziaVPN'))) -or
+        (Get-TestService $service) -or (Get-TestService $tunnel) -or
+        (Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue)) {
+        throw 'Runner is not clean; refusing installation'
+    }
+
+    # Negative test: dummy service is disabled, never started, and only used on this disposable runner.
+    & sc.exe create $service binPath= "$env:SystemRoot\System32\cmd.exe" start= disabled | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create sentinel service' }
+    $sentinel = $true
+    $before = Get-ServiceRecord
+    $negative = Invoke-Bounded $exe.FullName ('--root "' + $target + '" --accept-licenses --default-answer --auto-answer enhanced.blocked=Ok --confirm-command install') 'blocked-install' 90
+    $after = Get-ServiceRecord
+    $negativeLog = (Get-Content -Raw -LiteralPath (Join-Path $evidence 'blocked-install.stdout.txt')) + (Get-Content -Raw -LiteralPath (Join-Path $evidence 'blocked-install.stderr.txt'))
+    if (!$after -or $after.PathName -ne $before.PathName -or $after.StartMode -ne 'Disabled' -or
+        (Test-Path -LiteralPath $client) -or (Test-Path -LiteralPath $serviceExe) -or
+        (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'enhanced\.blocked|installation blocked|existing installation will not be removed') {
+        throw 'Existing-service guard was not conclusively observed'
+    }
+    $report.existing_service_guard = $true
+    $report.blocked_install_exit = $negative
+    Save-Report
+    & sc.exe delete $service | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Could not delete sentinel service' }
+    Wait-ServiceAbsent $service
+    $sentinel = $false
+    if (Test-Path -LiteralPath $target) { throw 'Guard left unexpected target directory' }
+
+    # Positive test: confirm only the VM warning; do not disable UAC or endpoint protection.
+    $code = Invoke-Bounded $exe.FullName ('--root "' + $target + '" --accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install') 'clean-install' 240
+    if ($code -ne 0 -or !(Test-Path -LiteralPath $client) -or !(Test-Path -LiteralPath $serviceExe) -or !(Test-Path -LiteralPath $maintenance)) {
+        throw 'Installer failed or required binaries are missing'
+    }
+    $s = Get-ServiceRecord
+    if (!$s -or $s.PathName.Trim('"') -ne $serviceExe) { throw 'Unexpected service path' }
+    $report.clean_install = $true
+    $report.service_running_after_install = ((Get-TestService $service).Status -eq 'Running')
+    Save-Report
+    Start-Service -Name $service
+    (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    $report.service_start = $true
+    Stop-Service -Name $service
+    (Get-TestService $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    $report.service_stop = $true
+    Start-Service -Name $service
+    (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    $report.service_restart = $true
+    Save-Report
+
+    $existing = @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue | Where-Object Path -eq $client)
+    if ($existing.Count -eq 0) { $p = Start-Process -FilePath $client -WorkingDirectory $target -PassThru }
+    else { $p = $existing[0] }
+    Start-Sleep -Seconds 15
+    $p.Refresh()
+    if ($p.HasExited) { throw "Client exited unexpectedly: $($p.ExitCode)" }
+    $report.client_process_survived = $true
+    Save-Report
+    # This is a process survival test, not graceful GUI exit.
+    foreach ($p in @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue)) {
+        if ($p.Path -ne $client) { throw 'Unexpected client process' }
+        Stop-Process -Id $p.Id -Force
+        $p.WaitForExit(10000) | Out-Null
+    }
+    $code = Invoke-Bounded $maintenance '--default-answer --confirm-command purge' 'uninstall' 240
+    if ($code -ne 0) { throw 'Maintenance tool purge failed' }
+    Wait-ServiceAbsent $service
+    Wait-ServiceAbsent $tunnel
+    $report.no_services_after_uninstall = $true
+    for ($i=0; $i -lt 20; $i++) {
+        if (!(Test-Path -LiteralPath $client) -and !(Test-Path -LiteralPath $serviceExe) -and !(Test-Path -LiteralPath $maintenance)) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ((Test-Path -LiteralPath $client) -or (Test-Path -LiteralPath $serviceExe) -or (Test-Path -LiteralPath $maintenance)) {
+        throw 'Installed binary remains after purge'
+    }
+    $report.no_installed_binaries_after_uninstall = $true
+    if (Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue) { throw 'VPN process remains after purge' }
+    $report.no_processes_after_uninstall = $true
+    $report.settings_residue_present = (Test-Path 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN') -or
+        (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
+    $report.uninstall = $true
+    $report.passed = $true
+} catch {
+    $report.error = $_.Exception.Message
+    throw
+} finally {
+    if ($sentinel) {
+        $s = Get-ServiceRecord
+        if ($s -and $s.PathName -eq "$env:SystemRoot\System32\cmd.exe" -and $s.StartMode -eq 'Disabled') {
+            & sc.exe delete $service | Out-Host
+        }
+    }
+    $report.finished_utc = [DateTime]::UtcNow.ToString('o')
+    Save-Report
+    $report | ConvertTo-Json -Depth 5 | Out-Host
+}

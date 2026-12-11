@@ -15,8 +15,10 @@ The native routing fixes and optional domain engine passed CI run [48667560142](
 
 The IFW guard refuses installation if an existing Amnezia executable, maintenance tool, active client, or matching service is detected, or if the service query is inconclusive. It is not an isolation boundary; the candidate retains the upstream service and application identities. The guard itself has not yet been executed in a Windows VM.
 
-RU cache refresh and explicit merging are included in RC3; managed deletion/synchronization and broader ASM parity are not implemented. Test cache refresh, validation and merge separately; do not assume geographic accuracy. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
+RU cache refresh and managed deletion/synchronization are included in RC3. Existing RC2 imports without ownership metadata remain manual; broader ASM parity is not implemented. Test cache refresh, validation and merge separately; do not assume geographic accuracy. Official Amnezia and ASM remain unchanged. No automatic installation or release publication.
 
 ## Source
 
 GPLv3. The repository's exact integration commit is in build-info.json. The upstream base is amnezia-vpn/amnezia-client commit c71e65d9cd04cbfcd58de4f3df22d63808996c63; source-changes.patch contains the full tracked diff against that base. Use the original upstream submodules and the integration repository's manifest, scripts and CI workflow to reproduce the candidate. The package is not signed by Amnezia or by this project.
+
+RC3 packaging passed [48696030921](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48696030921). A separate [installer lifecycle smoke](installer-smoke.md) uses the exact existing artifact; its result is not yet verified.
