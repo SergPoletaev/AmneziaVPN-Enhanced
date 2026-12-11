@@ -11,6 +11,7 @@ U_H = "client/ui/controllers/ipSplitTunnelingUiController.h"
 U_CPP = "client/ui/controllers/ipSplitTunnelingUiController.cpp"
 FIXTURE = "client/tests/domainRouting/testDomainRoutingQml.cpp"
 CMAKE = "client/tests/enhancedBulk/CMakeLists.txt"
+QML = "client/ui/qml/Pages2/PageSettingsSplitTunneling.qml"
 NEW = {"enhancedRuManaged.h": "client/core/utils/enhancedRuManaged.h",
        "testEnhancedRuManaged.h": "client/tests/enhancedBulk/testEnhancedRuManaged.h",
        "testEnhancedRuManaged.cpp": "client/tests/enhancedBulk/testEnhancedRuManaged.cpp"}
@@ -163,15 +164,23 @@ void IpSplitTunnelingController::setRuManagedState(const QVariantMap &state)
 ''')
     replace(root / U_H, '    Q_PROPERTY(bool ruBusy READ ruBusy NOTIFY ruDatabaseChanged)', '''    Q_PROPERTY(bool ruBusy READ ruBusy NOTIFY ruDatabaseChanged)
     Q_PROPERTY(bool ruAutoSync READ ruAutoSync WRITE setRuAutoSync NOTIFY ruDatabaseChanged)
-    Q_PROPERTY(bool ruManagedActive READ ruManagedActive NOTIFY ruDatabaseChanged)''')
+    Q_PROPERTY(bool ruManagedActive READ ruManagedActive NOTIFY ruDatabaseChanged)
+    Q_PROPERTY(QString ruSelectionStatus READ ruSelectionStatus NOTIFY ruDatabaseChanged)
+    Q_PROPERTY(bool ruPending READ ruPending NOTIFY ruDatabaseChanged)''')
     replace(root / U_H, '    void applyRuDatabase();', '''    void applyRuDatabase();
     bool ruAutoSync() const;
     bool ruManagedActive() const;
     void setRuAutoSync(bool enabled);
-    void removeManagedRuDatabase();''')
+    void removeManagedRuDatabase();
+    QString ruSelectionStatus() const;
+    bool ruPending() const { return m_ruPendingProfile >= 0; }
+    void discardPendingRuSync();
+    void removeSiteByName(const QString &hostname);''')
     replace(root / U_H, '    void refreshRuIfDue();', '''    void refreshRuIfDue();
     void tryPendingRuSync();
     int m_ruPendingProfile = -1;
+    QByteArray m_ruPendingHash;
+    bool m_ruPreviewDynamic = false;
     QByteArray m_ruPreviewManual;
     QVariantMap m_ruPreviewState;''')
     replace(root / U_CPP, '#include "core/utils/enhancedRuDatabase.h"', '#include "core/utils/enhancedRuDatabase.h"\n#include "core/utils/enhancedRuManaged.h"')
@@ -187,7 +196,46 @@ void IpSplitTunnelingController::setRuManagedState(const QVariantMap &state)
     replace(root / U_CPP, '    emit routeModeChanged();', '    updateModel();\n    emit routeModeChanged();')
     replace(root / FIXTURE, '    property bool ruAutoRefresh: false', '''    property bool ruAutoRefresh: false
     property bool ruAutoSync: false
-    property bool ruManagedActive: false''')
+    property bool ruManagedActive: false
+    property string ruSelectionStatus: "test selection"
+    property bool ruPending: false''')
+    # Prevent routing edits after a dialog was opened and connection state changed.
+    for signature in ('addSite(QString hostname)', 'removeSites()',
+                      'importSites(const QString &fileName, bool replaceExisting)',
+                      'toggleSplitTunneling(bool enabled)', 'setRouteMode(int routeMode)',
+                      'setDynamicDomainRoutingEnabled(bool enabled)'):
+        anchor = 'void IpSplitTunnelingUiController::' + signature + '\n{\n'
+        replace(root / U_CPP, anchor, anchor + '''    if (m_ruConnection && !m_ruConnection->canEditRouting()) {
+        emit errorOccurred(tr("Disconnect VPN before changing routing rules."));
+        return;
+    }
+''')
+    anchor = '    if (m_ipSplitTunnelingController->removeSite(hostname)) {'
+    replace(root / U_CPP, anchor, '''    removeSiteByName(hostname);
+}
+
+void IpSplitTunnelingUiController::removeSiteByName(const QString &hostname)
+{
+    if (m_ruConnection && !m_ruConnection->canEditRouting()) {
+        emit errorOccurred(tr("Disconnect VPN before changing routing rules."));
+        return;
+    }
+    if (m_ipSplitTunnelingController->removeSite(hostname)) {''')
+    # Capture the stable hostname rather than a changing filtered row index.
+    replace(root / QML, '                    var headerText = qsTr("Remove ") + url + "?"',
+        '                    var selectedHostname = url\n                    var headerText = qsTr("Remove ") + selectedHostname + "?"')
+    replace(root / QML, 'IpSplitTunnelingController.removeSite(proxyIpSplitTunnelingModel.mapToSource(index))',
+        'IpSplitTunnelingController.removeSiteByName(selectedHostname)')
+    replace(root / QML, '    property bool pageEnabled\n', '''    readonly property bool pageEnabled: !ConnectionController.isConnected &&
+        !ConnectionController.isConnectionInProgress &&
+        !ServersUiController.isDefaultServerDefaultContainerHasSplitTunneling
+''')
+    replace(root / QML, '''            root.pageEnabled = false
+        } else if''', '''        } else if''')
+    replace(root / QML, '''            root.pageEnabled = false
+        } else {
+            root.pageEnabled = true
+        }''', '''        }''')
     append(root / CMAKE, '''
 add_executable(test_enhanced_ru_managed testEnhancedRuManaged.cpp testEnhancedRuManaged.h)
 set_target_properties(test_enhanced_ru_managed PROPERTIES AUTOMOC ON)
@@ -196,7 +244,7 @@ target_include_directories(test_enhanced_ru_managed PRIVATE ../..)
 target_link_libraries(test_enhanced_ru_managed PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME EnhancedRuManagedTest COMMAND test_enhanced_ru_managed)
 ''')
-    expected = {R_H, R_CPP, C_H, C_CPP, U_H, U_CPP, FIXTURE, CMAKE, *NEW.values()}
+    expected = {R_H, R_CPP, C_H, C_CPP, U_H, U_CPP, FIXTURE, CMAKE, QML, *NEW.values()}
     git(root, "add", "--", *sorted(expected))
     if set(git(root, "diff", "--cached", "--name-only").splitlines()) != expected:
         raise RuntimeError("Managed change scope mismatch")

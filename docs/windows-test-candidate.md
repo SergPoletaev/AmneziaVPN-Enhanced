@@ -24,3 +24,5 @@ GPLv3. The repository's exact integration commit is in build-info.json. The upst
 RC3 packaging passed [48696030921](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48696030921). A separate [installer lifecycle smoke](installer-smoke.md) tests the exact new artifact; RC4 runtime result is not yet verified.
 
 RC4 includes a candidate fix for Windows STOP error 109 and IFW cancellation spelling. The packaging workflow now runs installation and lifecycle smoke on a fresh independent runner. A successful smoke does not establish tunnel or Premium functionality.
+
+RC5 adds explicit selected/applied RU profile status, pending update cancellation, hash-bound deferred updates and routing-edit guards. Local read-only network snapshot helper is provided in stage10/network-snapshot.ps1; actual tunnel, DNS, LAN and Premium tests require an authorized external test environment. See docs/rc5-functional-test.md.

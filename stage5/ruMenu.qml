@@ -38,6 +38,14 @@
             }
         }
         PopupMenuItemType {
+            text: qsTr("Discard pending database update")
+            enabled: IpSplitTunnelingController.ruPending
+            onClicked: {
+                ruMenu.close()
+                IpSplitTunnelingController.discardPendingRuSync()
+            }
+        }
+        PopupMenuItemType {
             text: qsTr("Remove managed database")
             destructive: true
             enabled: IpSplitTunnelingController.ruManagedActive && !ConnectionController.isConnected &&

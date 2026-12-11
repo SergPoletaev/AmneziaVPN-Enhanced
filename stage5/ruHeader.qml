@@ -1,12 +1,14 @@
             ListItemType {
+                id: ruDatabaseRow
+                objectName: "ruDatabaseRow"
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
                 visible: Qt.platform.os === "windows"
                 enabled: !IpSplitTunnelingController.ruBusy
                 text: qsTr("Russian databases")
-                subtitle: IpSplitTunnelingController.ruStatus
-                onClicked: ruMenu.openAbove(this)
+                subtitle: IpSplitTunnelingController.ruSelectionStatus + "\n" + IpSplitTunnelingController.ruStatus
+                onClicked: ruMenu.openAbove(ruDatabaseRow)
             }
 
             ListItemType {

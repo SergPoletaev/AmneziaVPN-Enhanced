@@ -27,6 +27,7 @@ void IpSplitTunnelingUiController::initializeRuDatabase(ConnectionUiController *
     m_ruNetwork = new QNetworkAccessManager(this);
     auto *timer = new QTimer(this);
     timer->setInterval(60 * 60 * 1000);
+    connect(timer, &QTimer::timeout, this, &IpSplitTunnelingUiController::tryPendingRuSync);
     connect(timer, &QTimer::timeout, this, &IpSplitTunnelingUiController::refreshRuIfDue);
     timer->start();
     QTimer::singleShot(10000, this, &IpSplitTunnelingUiController::refreshRuIfDue);
@@ -43,9 +44,24 @@ void IpSplitTunnelingUiController::updateRuStatus()
     emit ruDatabaseChanged();
 }
 
+QString IpSplitTunnelingUiController::ruSelectionStatus() const
+{
+    const auto state = enhanced::ru::decodeManaged(m_ipSplitTunnelingController->ruManagedState());
+    const auto selected = enhanced::ru::fileName(m_ruProfile);
+    const auto applied = state.profile < 0 ? tr("None") : enhanced::ru::fileName(state.profile);
+    QString result = tr("Selected: %1; applied: %2").arg(selected, applied);
+    if (state.profile >= 0) {
+        result += tr("; managed: %1; excluded: %2").arg(state.rules.size()).arg(state.blocked.size());
+        if (state.profile == 0 && !isDynamicDomainRoutingEnabled())
+            result += tr("; domain layer inactive");
+    }
+    if (m_ruPendingProfile >= 0) result += tr("; update pending");
+    return result;
+}
+
 void IpSplitTunnelingUiController::setRuAutoRefresh(bool enabled)
 {
-    if (!m_ruNetwork) return;
+    if (!m_ruNetwork || m_ruAuto == enabled) return;
     m_ruAuto = enabled;
     QSettings().setValue("Enhanced/ruAutoCache", enabled);
     emit ruDatabaseChanged();
@@ -63,7 +79,10 @@ void IpSplitTunnelingUiController::refreshRuIfDue()
 void IpSplitTunnelingUiController::refreshRuDatabase(int profile)
 {
     if (!m_ruNetwork || m_ruBusy || enhanced::ru::fileName(profile).isEmpty()) return;
-    m_ruPendingProfile = -1;
+    if (m_ruPendingProfile >= 0 && m_ruPendingProfile != profile) {
+        emit errorOccurred(tr("Apply or discard the pending update before changing the selected database."));
+        return;
+    }
     m_ruProfile = profile;
     QSettings().setValue("Enhanced/ruProfile", profile);
     m_ruPreviewHash.clear();
@@ -111,7 +130,10 @@ void IpSplitTunnelingUiController::refreshRuDatabase(int profile)
         updateRuStatus();
         if (ok) {
             m_ruStatus += tr("; filtered: %1").arg(data.skipped);
-            if (ruAutoSync()) m_ruPendingProfile = profile;
+            if (ruAutoSync()) {
+                m_ruPendingProfile = profile;
+                m_ruPendingHash = QCryptographicHash::hash(ruRead(profile), QCryptographicHash::Sha256);
+            }
         } else {
             m_ruStatus += tr("; refresh failed, previous cache retained");
         }
@@ -148,6 +170,7 @@ QString IpSplitTunnelingUiController::previewRuDatabase()
     const auto diff = enhanced::ru::delta(manual, old, next, isDynamicDomainRoutingEnabled());
     m_ruPreviewHash = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
     m_ruPreviewProfile = m_ruProfile;
+    m_ruPreviewDynamic = isDynamicDomainRoutingEnabled();
     return tr("Database: %1; add: %2; remove managed: %3; retain manual: %4. Destinations may bypass VPN after reconnecting. Continue only if you trust this source.")
         .arg(enhanced::ru::fileName(m_ruProfile)).arg(diff.added).arg(diff.removed).arg(diff.manual);
 }
@@ -162,6 +185,7 @@ void IpSplitTunnelingUiController::applyRuDatabase()
     const auto raw = ruRead(m_ruProfile);
     const auto hash = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
     const bool matches = hash == m_ruPreviewHash &&
+        m_ruPreviewDynamic == isDynamicDomainRoutingEnabled() &&
         m_ruPreviewState == m_ipSplitTunnelingController->ruManagedState() &&
         m_ruPreviewManual == QJsonDocument::fromVariant(m_ipSplitTunnelingController->ruManualSites()).toJson(QJsonDocument::Compact);
     m_ruPreviewHash.clear();
@@ -173,6 +197,7 @@ void IpSplitTunnelingUiController::applyRuDatabase()
     const auto next = enhanced::ru::synchronize(enhanced::ru::decodeManaged(m_ruPreviewState), m_ruProfile, data.rules.keys());
     m_ipSplitTunnelingController->setRuManagedState(enhanced::ru::encodeManaged(next));
     m_ruPendingProfile = -1;
+    m_ruPendingHash.clear();
     updateModel();
     emit finished(tr("Managed database synchronized. Manual rules retained."));
 }
@@ -198,19 +223,33 @@ void IpSplitTunnelingUiController::setRuAutoSync(bool enabled)
         emit ruDatabaseChanged();
         return;
     }
+    if (state.automatic == enabled) return;
     state.automatic = enabled;
     m_ruPendingProfile = -1;
+    m_ruPendingHash.clear();
     m_ipSplitTunnelingController->setRuManagedState(enhanced::ru::encodeManaged(state));
+    emit ruDatabaseChanged();
+}
+
+void IpSplitTunnelingUiController::discardPendingRuSync()
+{
+    m_ruPendingProfile = -1;
+    m_ruPendingHash.clear();
     emit ruDatabaseChanged();
 }
 
 void IpSplitTunnelingUiController::tryPendingRuSync()
 {
     if (m_ruPendingProfile != m_ruProfile || !ruAutoSync() || !ruApplyAllowed()) return;
-    const auto data = enhanced::ru::parse(ruRead(m_ruProfile), m_ruProfile);
+    const auto raw = ruRead(m_ruProfile);
+    const bool matches = !m_ruPendingHash.isEmpty() &&
+        QCryptographicHash::hash(raw, QCryptographicHash::Sha256) == m_ruPendingHash;
+    const auto data = enhanced::ru::parse(raw, m_ruProfile);
     auto state = enhanced::ru::decodeManaged(m_ipSplitTunnelingController->ruManagedState());
     m_ruPendingProfile = -1;
-    if (!data.valid || data.rules.size() < 100 || data.rules.size() * 2 < state.rules.size()) {
+    m_ruPendingHash.clear();
+    emit ruDatabaseChanged();
+    if (!matches || !data.valid || data.rules.size() < 100 || data.rules.size() * 2 < state.rules.size()) {
         emit errorOccurred(tr("Automatic synchronization rejected; previous managed rules retained."));
         return;
     }
@@ -228,6 +267,7 @@ void IpSplitTunnelingUiController::removeManagedRuDatabase()
         return;
     }
     m_ruPendingProfile = -1;
+    m_ruPendingHash.clear();
     m_ruPreviewHash.clear();
     m_ipSplitTunnelingController->setRuManagedState({});
     updateModel();

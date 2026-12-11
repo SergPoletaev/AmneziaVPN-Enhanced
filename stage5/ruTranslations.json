@@ -14,7 +14,8 @@
     "Remove managed database?": "Удалить управляемую базу?",
     "Manual rules will be retained.": "Ручные правила сохранятся.",
     "Synchronize managed rules automatically": "Автоматически синхронизировать правила",
-    "Only after a successful download and when VPN is disconnected.": "Только после успешной загрузки и при отключённом VPN."
+    "Only after a successful download and when VPN is disconnected.": "Только после успешной загрузки и при отключённом VPN.",
+    "Discard pending database update": "Отменить отложенное обновление базы"
   },
   "IpSplitTunnelingUiController": {
     "Cached: %1 rules; %2": "В кэше: %1 правил; %2",
@@ -31,6 +32,13 @@
     "Apply the selected database while disconnected before enabling automatic synchronization.": "Сначала примените выбранную базу при отключённом VPN.",
     "Automatic synchronization rejected; previous managed rules retained.": "Автосинхронизация отклонена; прежние управляемые правила сохранены.",
     "Disconnect VPN and select Directly before removing the managed database.": "Отключите VPN и выберите «Напрямую», прежде чем удалять управляемую базу.",
-    "Managed database removed. Manual rules retained.": "Управляемая база удалена. Ручные правила сохранены."
+    "Managed database removed. Manual rules retained.": "Управляемая база удалена. Ручные правила сохранены.",
+    "None": "Нет",
+    "Selected: %1; applied: %2": "Выбрана: %1; применена: %2",
+    "; managed: %1; excluded: %2": "; правил базы: %1; исключено: %2",
+    "; domain layer inactive": "; доменная база неактивна",
+    "; update pending": "; ожидается применение",
+    "Apply or discard the pending update before changing the selected database.": "Примените или отмените отложенное обновление перед сменой базы.",
+    "Disconnect VPN before changing routing rules.": "Отключите VPN перед изменением правил маршрутизации."
   }
 }
