@@ -28,6 +28,9 @@ $tunnel = 'AmneziaWGTunnel$AmneziaVPN'
 $report = [ordered]@{
     extended = [bool]$Extended
     extended_guard = $false
+    tunnel_guard = $false
+    directory_guard = $false
+    directory_guard_detail = $null
     ipc_after_start = $false
     ipc_after_restart = $false
     ipc_absent_after_stop = $false
@@ -99,6 +102,10 @@ function Test-ServicePipe([bool]$Expected) {
         if ($opened -eq $Expected) { return $true }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
+    try {
+        $names = @([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match 'amnezia' })
+        Write-Host "Amnezia named pipes at failed expectation ($Expected): $($names -join ', ')"
+    } catch { Write-Warning "Could not enumerate named pipes: $($_.Exception.GetType().Name)" }
     return $false
 }
 function Assert-Refused([string]$label) {
@@ -174,21 +181,67 @@ try {
         if (!$tunnelAfter -or $tunnelAfter.PathName -ne $tunnelBefore.PathName -or $tunnelAfter.StartMode -ne 'Disabled' -or (Test-Path -LiteralPath $target)) {
             throw 'Tunnel sentinel changed'
         }
+        $report.tunnel_guard = $true
+        Save-Report
         & sc.exe delete $tunnel | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Could not delete tunnel sentinel' }
         Wait-ServiceAbsent $tunnel
         New-Item -ItemType Directory -Path $target | Out-Null
         $marker = Join-Path $target 'foreign-install-marker.txt'
         Set-Content -LiteralPath $marker -Value 'synthetic-foreign-install' -Encoding ascii
-        $markerHash = (Get-FileHash -LiteralPath $marker).Hash
-        Assert-Refused 'blocked-directory'
-        if (!(Test-Path -LiteralPath $marker) -or (Get-FileHash -LiteralPath $marker).Hash -ne $markerHash -or
-            @(Get-ChildItem -LiteralPath $target -Force).Count -ne 1 -or (Get-TestService $service)) {
-            throw 'Existing installation directory changed'
+        function Get-FixtureInventory {
+            if (!(Test-Path -LiteralPath $target -PathType Container)) { return }
+            foreach ($entry in @(Get-ChildItem -LiteralPath $target -Force -ErrorAction Stop | Sort-Object Name)) {
+                $isLink = [bool]($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)
+                [pscustomobject]@{
+                    name=$entry.Name
+                    directory=[bool]$entry.PSIsContainer
+                    reparse_point=$isLink
+                    bytes=if(!$entry.PSIsContainer){$entry.Length}else{$null}
+                    sha256=if(!$entry.PSIsContainer -and !$isLink){(Get-FileHash -LiteralPath $entry.FullName).Hash}else{$null}
+                }
+            }
         }
-        Remove-Item -LiteralPath $marker
-        Remove-Item -LiteralPath $target
-        $report.extended_guard = $true
+        $beforeInventory = @(Get-FixtureInventory)
+        if ($beforeInventory.Count -ne 1 -or $beforeInventory[0].name -ne 'foreign-install-marker.txt') {
+            throw 'Unexpected fixture before installer invocation'
+        }
+        Assert-Refused 'blocked-directory'
+        $afterInventory = @(Get-FixtureInventory)
+        $markerIntact = ($afterInventory | Where-Object {
+            $_.name -eq 'foreign-install-marker.txt' -and !$_.directory -and !$_.reparse_point -and
+            $_.sha256 -eq $beforeInventory[0].sha256
+        } | Measure-Object).Count -eq 1
+        $servicesAbsent = (!(Get-TestService $service) -and !(Get-TestService $tunnel))
+        $sameInventory = (($beforeInventory | ConvertTo-Json -Depth 4 -Compress -AsArray) -ceq
+                          ($afterInventory | ConvertTo-Json -Depth 4 -Compress -AsArray))
+        $report.directory_guard_detail = [ordered]@{
+            before=$beforeInventory; after=$afterInventory; marker_intact=$markerIntact
+            services_absent=$servicesAbsent; inventory_unchanged=$sameInventory
+        }
+        $report.directory_guard = ($markerIntact -and $servicesAbsent -and $sameInventory)
+        $report.extended_guard = ($report.tunnel_guard -and $report.directory_guard)
+        Save-Report
+        $report.directory_guard_detail | ConvertTo-Json -Depth 6 | Out-Host
+        if (!$markerIntact -or !$servicesAbsent -or
+            (Test-Path -LiteralPath $client) -or (Test-Path -LiteralPath $serviceExe) -or
+            (Test-Path -LiteralPath $maintenance)) {
+            throw 'Existing directory or service was materially changed; refusing positive test'
+        }
+        if (!$sameInventory) {
+            # Keep the strict gate false. Move only the synthetic directory
+            # created by this test to runner temp; do not delete unknown files.
+            if (($afterInventory | Where-Object { $_.reparse_point -or $_.directory }).Count -gt 0) {
+                throw 'Unexpected directory or reparse point in fixture; refusing positive test'
+            }
+            $quarantine = Join-Path $env:RUNNER_TEMP ('enhanced-synthetic-fixture-' + [Guid]::NewGuid().ToString('N'))
+            Move-Item -LiteralPath $target -Destination $quarantine -ErrorAction Stop
+            Write-Warning 'Strict directory preservation gate failed; synthetic fixture retained for runner lifetime. Continuing independent positive checks.'
+        } else {
+            Remove-Item -LiteralPath $marker
+            Remove-Item -LiteralPath $target
+        }
+        if (Test-Path -LiteralPath $target) { throw 'Target is not clean after fixture test' }
         Save-Report
     }
     # Positive test: confirm only the VM warning; do not disable UAC or endpoint protection.
