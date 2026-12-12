@@ -1,0 +1,9 @@
+# Consolidated delivery plan (2026-12-12)
+
+Owner request: combine development stages and stop launching separate CI for every minor change. Supersedes the incremental reporting cadence in earlier Stage32/33 notes; does not waive release gates or remove regression tests.
+
+1. RC13 — integrated Windows VLESS domain routing: native bindings, service lifecycle, safe adapter selection, TUN and DNS interception, scoped WFP policy, persistent settings and reconnect, safe rollback. Include existing diagnostics and native tests in one coordinated release-candidate validation. Preserve RC12 and do not distribute an unverified host installer. Native bindings lab gate 49019003370 passed.
+2. RC14 — practical validation of Yandex search/maps/images, VK and VK Video, Ozon, Avito and independent foreign egress checks; correct observed failures as a consolidated batch. Verify full page features, not just load event. Include reconnect, DNS and performance. Real-site testing requires a suitable test environment and provider credentials owned by the tester.
+3. 1.0.0 — stabilization and release, compatibility, update/rollback and regression review. Version numbers are targets, not promises of readiness.
+
+CI policy: keep existing tests, accumulate related changes before explicitly triggering a workflow, prefer a single consolidated validation for a milestone, and run a focused corrective rerun only for blocking failures. Do not increment request-marker files for documentation or routine intermediate commits. Avoid separate CI requests for each subtest or small adjustment; do not delete safety checks to save minutes. Report completed deliverables, blockers, and concrete next action instead of cumulative test counts. No production deployment unless release gates pass. The next implementation batch must integrate the real service/TUN/WFP path; no more isolated prototype work unless it resolves a blocker.
