@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-12-rc12-about-version-two-anchors
+request=2026-12-12-rc12-quality-dialog-final-property-fix

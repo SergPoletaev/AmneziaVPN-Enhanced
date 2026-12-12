@@ -18,7 +18,7 @@ Dialog {
     property bool busy: false
     property bool connected: ConnectionController.isConnected
     property bool connecting: ConnectionController.isConnectionInProgress
-    property var result: ({})
+    property var qualityResult: ({})
     property string message: ""
     function stop() {
         if (busy) SystemController.cancelEgressProbe()
@@ -28,7 +28,7 @@ Dialog {
     function invalidate() {
         if (requestId !== 0) {
             stop()
-            result=({})
+            qualityResult=({})
             message=qsTr("Connection changed. Repeat the test.")
         }
     }
@@ -37,13 +37,13 @@ Dialog {
     }
     onConnectedChanged: invalidate()
     onConnectingChanged: invalidate()
-    onOpened: { stop(); result=({}); message="" }
+    onOpened: { stop(); qualityResult=({}); message="" }
     onClosed: stop()
     Connections {
         target: SystemController
         function onQualityProbeResult(id, values) {
             if (id!==root.requestId || !root.busy) return
-            root.result=values
+            root.qualityResult=values
             root.busy=values.state==="running"
             if (values.state==="provider_restricted") root.message=qsTr("Provider refused the test. Use the public browser test.")
             else if (values.state==="unavailable") root.message=qsTr("Test endpoint unavailable.")
@@ -57,15 +57,15 @@ Dialog {
             Layout.fillWidth: true
             text: qsTr("Cloudflare HTTPS test: up to 12 MiB of test payload. The service sees your source IP. Results measure current routing to Cloudflare, not guaranteed VPN capacity.")
         }
-        Label { Layout.fillWidth: true; text: qsTr("Download") + ": " + root.metric(root.result.download_mbps,qsTr("Mbps")); color: AmneziaStyle.color.textPrimary }
-        Label { Layout.fillWidth: true; text: qsTr("Upload") + ": " + root.metric(root.result.upload_mbps,qsTr("Mbps")); color: AmneziaStyle.color.textPrimary }
-        Label { Layout.fillWidth: true; text: qsTr("HTTPS latency") + ": " + root.metric(root.result.latency_ms,qsTr("ms")); color: AmneziaStyle.color.textPrimary }
-        Label { Layout.fillWidth: true; text: qsTr("Latency variation") + ": " + root.metric(root.result.variation_ms,qsTr("ms")); color: AmneziaStyle.color.textPrimary }
+        Label { Layout.fillWidth: true; text: qsTr("Download") + ": " + root.metric(root.qualityResult.download_mbps,qsTr("Mbps")); color: AmneziaStyle.color.textPrimary }
+        Label { Layout.fillWidth: true; text: qsTr("Upload") + ": " + root.metric(root.qualityResult.upload_mbps,qsTr("Mbps")); color: AmneziaStyle.color.textPrimary }
+        Label { Layout.fillWidth: true; text: qsTr("HTTPS latency") + ": " + root.metric(root.qualityResult.latency_ms,qsTr("ms")); color: AmneziaStyle.color.textPrimary }
+        Label { Layout.fillWidth: true; text: qsTr("Latency variation") + ": " + root.metric(root.qualityResult.variation_ms,qsTr("ms")); color: AmneziaStyle.color.textPrimary }
         SmallTextType {
             Layout.fillWidth: true
-            text: root.result.completed===undefined ? "" : qsTr("Requests: %1 / 8; failed: %2").arg(root.result.completed).arg(root.result.request_errors)
+            text: root.qualityResult.completed===undefined ? "" : qsTr("Requests: %1 / 8; failed: %2").arg(root.qualityResult.completed).arg(root.qualityResult.request_errors)
         }
-        ProgressBar { Layout.fillWidth: true; from: 0; to: 8; value: root.result.completed || 0; visible: root.busy }
+        ProgressBar { Layout.fillWidth: true; from: 0; to: 8; value: root.qualityResult.completed || 0; visible: root.busy }
         SmallTextType { Layout.fillWidth: true; text: root.message; visible: text!=="" }
         RowLayout {
             Layout.fillWidth: true
@@ -74,7 +74,7 @@ Dialog {
                 text: root.busy ? qsTr("Testing…") : qsTr("Start quality test")
                 enabled: !root.busy && !root.connecting
                 onClicked: {
-                    root.result=({})
+                    root.qualityResult=({})
                     root.message=""
                     root.busy=true
                     root.requestId=SystemController.startQualityProbe()
