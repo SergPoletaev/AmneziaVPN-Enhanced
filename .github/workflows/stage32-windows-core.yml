@@ -1,0 +1,51 @@
+name: VoPreN combined Windows network core gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/stage32-windows-core-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vopren-stage32-windows-core
+  cancel-in-progress: false
+jobs:
+  windows-core:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: stage32/runtime
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: stage32/runtime/go.sum
+      - name: Combine tested patches in a disposable exact core copy
+        run: |
+          $info = go mod download -json github.com/amnezia-vpn/amnezia-xray-core@v1.260728.0 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$info.Dir -or $info.Version -ne 'v1.260728.0') { throw 'Unexpected dependency version' }
+          $dest = Join-Path $env:RUNNER_TEMP 'vopren-windows-core'
+          python -c "import shutil,sys; shutil.copytree(sys.argv[1],sys.argv[2])" $info.Dir $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($script in @('patch-explicit-binding.py','patch-stable-fakedns.py','patch-strict-fakedns.py')) {
+            python "../$script" $dest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $replacement = $dest.Replace('\','/')
+          go mod edit "-replace=github.com/xtls/xray-core=$replacement"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ../generate-runtime-fixture.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual Windows TCP UDP DNS and persistent mapping
+        env:
+          VOPREN_BINDING_EXPECT: patched
+          VOPREN_RUN_STABLE_GATE: '1'
+          VOPREN_RUN_STABLE_WIRE_GATE: '1'
+        run: |
+          go test -mod=mod -v -count=1 -timeout=180s -run '^(TestWindowsExplicitInterfaceFailure|TestExperimentalStableMapping|TestStableWireDNS|TestPinnedCoreDNSSeparation|TestPinnedCoreRouting)$' .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

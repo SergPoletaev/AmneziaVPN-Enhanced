@@ -27,5 +27,6 @@ if dest.exists():
     raise SystemExit("Unexpected preexisting experimental file")
 p.chmod(p.stat().st_mode | stat.S_IWRITE)
 p.write_text(s, encoding="utf-8")
+root.chmod(root.stat().st_mode | stat.S_IWRITE)
 shutil.copyfile(Path(__file__).with_name("stable-fakedns.go"), dest)
 print("Installed opt-in persistent no-reuse FakeDNS experiment")
