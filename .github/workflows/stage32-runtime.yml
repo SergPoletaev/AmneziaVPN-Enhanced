@@ -27,6 +27,8 @@ jobs:
           node stage32/generate-runtime-fixture.mjs
       - name: Run pinned Amnezia Xray Core against local HTTP and DNS endpoints
         working-directory: stage32/runtime
+        env:
+          VOPREN_RUN_MAPPED_GATE: '1'
         run: |
           go list -mod=mod -m -json github.com/xtls/xray-core
           go test -mod=mod -v -count=1 -timeout=120s .
