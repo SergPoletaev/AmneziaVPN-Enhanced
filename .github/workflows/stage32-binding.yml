@@ -1,0 +1,49 @@
+name: VoPreN Windows Xray binding gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/stage32-binding-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vopren-stage32-binding
+  cancel-in-progress: false
+jobs:
+  windows-binding:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: stage32/runtime
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: stage32/runtime/go.sum
+      - name: Reproduce explicit binding failure on pinned unmodified core
+        run: |
+          $env:VOPREN_BINDING_EXPECT='baseline'
+          go test -mod=mod -v -count=1 -timeout=90s -run '^TestWindowsExplicitInterfaceFailure$' .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Patch only a disposable source copy
+        run: |
+          $info = go mod download -json github.com/amnezia-vpn/amnezia-xray-core@v1.260728.0 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$info.Dir -or $info.Version -ne 'v1.260728.0') { throw 'Unexpected dependency version' }
+          $dest = Join-Path $env:RUNNER_TEMP 'vopren-xray-binding-experiment'
+          python -c "import shutil,sys; shutil.copytree(sys.argv[1],sys.argv[2])" $info.Dir $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ../patch-explicit-binding.py $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $replacement = $dest.Replace('\','/')
+          go mod edit "-replace=github.com/xtls/xray-core=$replacement"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm patched core rejects invalid explicit binding
+        run: |
+          $env:VOPREN_BINDING_EXPECT='patched'
+          go test -mod=mod -v -count=1 -timeout=90s -run '^TestWindowsExplicitInterfaceFailure$' .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
