@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.25)
+project(VoPreNServiceProbe LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.10.1 REQUIRED COMPONENTS Core Network RemoteObjects)
+add_executable(vopren_service_probe probe.cpp)
+qt_add_repc_replicas(vopren_service_probe ipc_interface.rep)
+target_link_libraries(vopren_service_probe PRIVATE Qt6::Core Qt6::Network Qt6::RemoteObjects)

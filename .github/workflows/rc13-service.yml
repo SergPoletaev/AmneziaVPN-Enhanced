@@ -1,0 +1,55 @@
+name: RC13 integrated service activation gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc13-service-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  service-session:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@v3
+        with:
+          version: '6.10.1'
+          arch: win64_msvc2022_64
+          modules: 'qtremoteobjects'
+          cache: false
+          aqtversion: '==3.3.0'
+          py7zrversion: '==0.22.*'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile only the IPC fixture (no client rebuild)
+        shell: pwsh
+        run: |
+          cmake -S stage33/service-probe -B probe-build "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cmake --build probe-build --config Release
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49034458426
+          name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
+          path: candidate-package
+      - name: Native service-owned session and restoration
+        shell: pwsh
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'service-evidence') -ExpectedRun 49034458426 -ExpectedCommit 71bd629f1f3ea395e6b5902337596d9111248b73 -ExpectedArtifact 16642794869 -CandidateVersion rc13 -Extended -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC13-native-service-activation-evidence
+          path: |
+            service-evidence/smoke-report.json
+            service-evidence/service-probe.*.txt
+            service-evidence/service-log-tail.txt
+            service-evidence/sc-final.txt
+          if-no-files-found: warn
+          retention-days: 7

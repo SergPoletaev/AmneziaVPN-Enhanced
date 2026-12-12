@@ -9,6 +9,7 @@ param(
     [switch]$Extended,
     [switch]$LiveRoutes,
     [switch]$NativeTunProbe,
+    [string]$NativeServiceProbe = '',
     [string]$MigrationMarkerToken = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -361,6 +362,18 @@ try {
         }
         Save-Report
     }
+    if ($NativeServiceProbe) {
+        $report.native_service_probe_passed = $false
+        try {
+            if ($CandidateVersion -ne 'rc13' -or !$report.service_restart) {throw 'Requires installed RC13'}
+            & (Join-Path $PSScriptRoot '../stage33/service-probe/run.ps1') -ServiceExe $serviceExe -Probe $NativeServiceProbe -Evidence $evidence
+            $report.native_service_probe_passed = $true
+        } catch {
+            $report.native_service_probe_error = $_.Exception.Message
+            Write-Warning $report.native_service_probe_error
+        }
+        Save-Report
+    }
     $existing = @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue | Where-Object Path -eq $client)
     if ($existing.Count -eq 0) { $p = Start-Process -FilePath $client -WorkingDirectory $target -PassThru }
     else { $p = $existing[0] }
@@ -434,6 +447,10 @@ try {
             $report.synthetic_settings_retained)
     }
     if ($LiveRoutes) { $report.passed = ($report.passed -and $report.live_routes_passed) }
+    if ($NativeServiceProbe) {
+        $report.passed = ($report.passed -and $report.native_service_probe_passed)
+        if (!$report.native_service_probe_passed) {throw 'Native service activation gate failed'}
+    }
     if ($NativeTunProbe) {
         $report.passed = ($report.passed -and $report.native_tun_probe_passed)
         if (!$report.native_tun_probe_passed) { throw 'Native TUN packet gate failed' }
