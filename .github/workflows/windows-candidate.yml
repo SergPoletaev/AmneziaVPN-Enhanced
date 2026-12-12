@@ -322,6 +322,13 @@ jobs:
           }
           ctest --test-dir deploy/build/client/tests -C Release -R '^Domain(Routing|RouteMonitor)(Ownership|Qml)?Test$' --no-tests=error --output-on-failure
           $testExit = $LASTEXITCODE
+          $qmlReport = Join-Path $reportDir 'DomainRoutingQmlTest.txt'
+          if (Test-Path -LiteralPath $qmlReport) {
+            Write-Host '--- QtTest detailed QML report ---'
+            Get-Content -LiteralPath $qmlReport | Out-Host
+          } else {
+            Write-Warning 'QML test did not produce its explicit report.'
+          }
           if (Test-Path -LiteralPath $txt) {
             Write-Host '--- QtTest detailed domain routing report ---'
             Get-Content -LiteralPath $txt | Out-Host

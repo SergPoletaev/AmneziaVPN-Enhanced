@@ -258,6 +258,33 @@ void AppSplitTunnelingUiController::toggleSplitTunneling(bool enabled)""")
     a=read(p).replace("VoPreN 1.0.0-rc10 (\" + SettingsController.getAppVersion() + \")","VoPreN 1.0.0 RC11")
     changes[p]=a
     changes[CTRL]=read(CTRL).replace("RC10 - TEST VM ONLY","RC11 - TEST VM ONLY")
+    # The standalone QML fixture previously used a native CheckBox. Themed
+    # CheckBoxType loads check.svg even when the box is unchecked. Register
+    # actual assets in the fixture, not dummy images or warning suppression.
+    p="client/tests/domainRouting/CMakeLists.txt"
+    rep(p,"FILES ../../images/controls/plus.svg ../../images/controls/arrow-left.svg ../../images/controls/more-vertical.svg",
+        "FILES ../../images/controls/plus.svg ../../images/controls/arrow-left.svg ../../images/controls/more-vertical.svg\n"
+        "          ../../images/controls/check.svg ../../images/controls/trash.svg ../../images/controls/copy.svg")
+    rep(p,"add_test(NAME DomainRoutingQmlTest COMMAND test_domain_routing_qml)",
+        'add_test(NAME DomainRoutingQmlTest COMMAND test_domain_routing_qml -o "'+chr(36)+'{CMAKE_CURRENT_BINARY_DIR}/DomainRoutingQmlTest.txt,txt" -o "'+chr(36)+'{CMAKE_CURRENT_BINARY_DIR}/DomainRoutingQmlTest.xml,xml")')
+    # Name the actual select-all control so the fixture exercises the new
+    # themed indicator and not only the page's Javascript selection methods.
+    rep(S,'                CheckBoxType {\n                    compact: true\n                    text: qsTr("Select entire list")',
+        '                CheckBoxType {\n                    objectName: "selectAllSitesCheckBox"\n                    compact: true\n                    text: qsTr("Select entire list")')
+    p="client/tests/domainRouting/testDomainRoutingQml.cpp"
+    rep(p,"#include <QQmlComponent>","#include <QQmlComponent>\n#include <QFile>\n#include <QColor>")
+    rep(p,'    QVERIFY(QMetaObject::invokeMethod(page.data(), "selectAllSites"));',
+        '''    QVERIFY(QFile::exists(QStringLiteral(":/images/controls/check.svg")));
+    QObject *selectAll = page->findChild<QObject *>(QStringLiteral("selectAllSitesCheckBox"));
+    QVERIFY(selectAll);
+    QVERIFY(selectAll->property("compact").toBool());
+    QVERIFY(!selectAll->property("checked").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "selectAllSites"));
+    QTRY_VERIFY(selectAll->property("checked").toBool());''')
+    rep(p,'    QCOMPARE(page->property("selectedCount").toInt(), 0);\n    QVERIFY(QMetaObject::invokeMethod(page.data(), "toggleSelected",',
+        '''    QCOMPARE(page->property("selectedCount").toInt(), 0);
+    QTRY_VERIFY(!selectAll->property("checked").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "toggleSelected",''')
     messages={
         "PageSettingsAppSplitTunneling":{"Select entire list":"Выделить всё","Selected: %1":"Выделено: %1","Delete selected entries?":"Удалить выделенные записи?","Copy selected to clipboard":"Копировать выделенное","Delete selected":"Удалить выделенное","Select entry":"Выбрать запись"},
         "AppSplitTunnelingUiController":{"The list changed or the operation failed. Select the entries again.":"Список изменился или операция не выполнена. Выделите записи заново.","Selected entries processed":"Операция с выделенными записями завершена"},
