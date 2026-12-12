@@ -5,4 +5,7 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.10.1 REQUIRED COMPONENTS Core Network RemoteObjects)
 add_executable(vopren_service_probe probe.cpp)
 qt_add_repc_replicas(vopren_service_probe ipc_interface.rep)
+# Qt REPC generates headers into the CMake binary directory.
+set_target_properties(vopren_service_probe PROPERTIES INCLUDE_CURRENT_DIR ON)
+target_include_directories(vopren_service_probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(vopren_service_probe PRIVATE Qt6::Core Qt6::Network Qt6::RemoteObjects)
