@@ -4,7 +4,9 @@
 package profile
 
 import (
+ "bytes"
  "encoding/json"
+ "io"
  "fmt"
  "net"
  "strings"
@@ -26,6 +28,69 @@ func only(m map[string]any, keys ...string) bool {
  return m!=nil
 }
 func ipv4(s string)bool{ip:=net.ParseIP(s);return ip!=nil&&ip.To4()!=nil&&!strings.Contains(s,":")&&!ip.IsUnspecified()&&!ip.IsMulticast()}
+// Reject ambiguous JSON before handing it to Xray's typed decoder. Case
+// variations may alias the same field in encoding/json's struct matching.
+func uniqueJSON(raw []byte)error{
+ d:=json.NewDecoder(bytes.NewReader(raw))
+ var walk func(int)error
+ walk=func(depth int)error{
+  if depth>64{return fmt.Errorf("profile nesting limit")}
+  tok,e:=d.Token();if e!=nil{return e}
+  switch tok{
+  case json.Delim('{'):
+   seen:=map[string]bool{}
+   for d.More(){
+    k,e:=d.Token();if e!=nil{return e}
+    key,ok:=k.(string);if !ok{return fmt.Errorf("invalid key")}
+    folded:=strings.ToLower(key)
+    if seen[folded]{return fmt.Errorf("ambiguous profile field")};seen[folded]=true
+    if e=walk(depth+1);e!=nil{return e}
+   }
+   _,e=d.Token();return e
+  case json.Delim('['):
+   for d.More(){if e=walk(depth+1);e!=nil{return e}}
+   _,e=d.Token();return e
+  }
+  return nil
+ }
+ if e:=walk(0);e!=nil{return e}
+ if _,e:=d.Token();e!=io.EOF{return fmt.Errorf("trailing JSON")}
+ return nil
+}
+func safeStream(stream map[string]any)error{
+ // Keep ordinary native transport parameters intact. Additional dialers
+ // and split HTTP download paths could escape the verified adapter.
+ if !only(stream,"network","security","tlsSettings","realitySettings","tcpSettings","rawSettings","xhttpSettings","wsSettings","grpcSettings","httpupgradeSettings","kcpSettings"){return fmt.Errorf("unsupported stream fields")}
+ network:=str(stream["network"])
+ switch network{case "","tcp","raw","xhttp","splithttp","ws","grpc","httpupgrade","kcp":default:return fmt.Errorf("unsupported transport")}
+ var scan func(any)bool
+ scan=func(v any)bool{
+  switch x:=v.(type){
+  case map[string]any:
+   for k,y:=range x{
+    switch strings.ToLower(k){case "sockopt","dialerproxy","downloadsettings","proxysettings","sendthrough":return false}
+    if !scan(y){return false}
+   }
+  case []any:for _,y:=range x{if !scan(y){return false}}
+  }
+  return true
+ }
+ if !scan(stream){return fmt.Errorf("nested alternate dialer unsupported")}
+ switch str(stream["security"]){
+ case "tls":
+  tls:=obj(stream["tlsSettings"])
+  if tls==nil||str(tls["serverName"])==""{return fmt.Errorf("TLS server name required")}
+  if x,ok:=tls["allowInsecure"];ok&&x!=false{return fmt.Errorf("insecure TLS unsupported")}
+  if _,ok:=tls["certificates"];ok{return fmt.Errorf("external client certificates unsupported")}
+  if _,ok:=stream["realitySettings"];ok{return fmt.Errorf("ambiguous security")}
+ case "reality":
+  reality:=obj(stream["realitySettings"])
+  if reality==nil||str(reality["serverName"])==""||(str(reality["publicKey"])==""&&str(reality["password"])==""){return fmt.Errorf("incomplete REALITY client settings")}
+  if _,ok:=stream["tlsSettings"];ok{return fmt.Errorf("ambiguous security")}
+ default:return fmt.Errorf("TLS or REALITY required")
+ }
+ return nil
+}
 func domainRules(a []string)error{
  if len(a)>50000{return fmt.Errorf("rule limit")}
  for _,r:=range a{
@@ -58,6 +123,7 @@ func Compile(native []byte,opt Options)([]byte,error){
  if opt.NativeTUN && (!ipv4(opt.SourceIPv4)||!net.ParseIP(opt.SourceIPv4).IsGlobalUnicast()||net.ParseIP(opt.SourceIPv4).IsLinkLocalUnicast()){return nil,fmt.Errorf("native TUN requires a verified uplink source")}
  if !opt.NativeTUN&&opt.SourceIPv4!=""{return nil,fmt.Errorf("source binding requires native TUN")}
  if e:=domainRules(opt.Direct);e!=nil{return nil,e};if e:=domainRules(opt.VPNOnly);e!=nil{return nil,e}
+ if e:=uniqueJSON(native);e!=nil{return nil,e}
  var n map[string]any
  if e:=json.Unmarshal(native,&n);e!=nil{return nil,e}
  if !only(n,"log","inbounds","outbounds"){return nil,fmt.Errorf("unsupported native profile fields")}
@@ -76,11 +142,10 @@ func Compile(native []byte,opt Options)([]byte,error){
  // Require pre-resolved endpoint in this prototype: no recursive bootstrap
  // DNS or fallback to system resolver. Hostname-based profiles are rejected.
  if !ipv4(str(server["address"])){return nil,fmt.Errorf("VLESS endpoint requires resolved IPv4")}
+ peerPort,ok:=server["port"].(float64);if !ok||peerPort<1||peerPort>65535||peerPort!=float64(int(peerPort)){return nil,fmt.Errorf("invalid peer port")}
+ user:=obj(arr(server["users"])[0]);if user==nil||str(user["id"])==""{return nil,fmt.Errorf("missing VLESS identity")}
  stream:=obj(vpn["streamSettings"])
- if stream==nil{ return nil,fmt.Errorf("missing stream settings") }
- if _,ok:=stream["sockopt"];ok{return nil,fmt.Errorf("custom socket settings unsupported")}
- security:=str(stream["security"])
- if security!="tls"&&security!="reality"{return nil,fmt.Errorf("TLS or REALITY required")}
+ if e:=safeStream(stream);e!=nil{return nil,e}
  stream["sockopt"]=socket(opt.Interface)
  vpn["tag"]="vopren-vpn"
  in["tag"]="vopren-tun-socks"

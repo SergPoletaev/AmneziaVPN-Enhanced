@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc13-ownership-test-windows-sdk-link
+request=2026-12-13-rc13-hardened-recovery-profile-gate

@@ -55,6 +55,23 @@ for invalid in [dict(opts,interfaceIndex=0),dict(opts,interfaceIndex=2147483647)
     out=c.c_void_p()
     error=consume(compile_profile(encode(native),encode(invalid),c.byref(out)))
     assert error and not out.value,"invalid options accepted"
+# Reject ambiguous or alternate-path profile inputs through the actual C ABI.
+import copy
+for change in ("insecure","bad-port","empty-id","alternate-download","duplicate"):
+    bad=copy.deepcopy(native)
+    outbound=bad["outbounds"][0]
+    stream=outbound["streamSettings"]
+    if change=="insecure":stream["tlsSettings"]["allowInsecure"]=True
+    elif change=="bad-port":outbound["settings"]["vnext"][0]["port"]=0
+    elif change=="empty-id":outbound["settings"]["vnext"][0]["users"][0]["id"]=""
+    elif change=="alternate-download":
+        stream["network"]="xhttp"
+        stream["xhttpSettings"]={"path":"/fixture","extra":{"downloadSettings":{"address":"192.0.2.99"}}}
+    raw=encode(bad)
+    if change=="duplicate":raw=raw.replace(b'"security":"tls"',b'"security":"none","Security":"tls"',1)
+    if os.environ.get("VOPREN_REQUIRE_CRASH_RECOVERY")=="1":
+        out=c.c_void_p()
+        assert consume(compile_profile(raw,encode(opts),c.byref(out))) and not out.value,change
 print("Native C profile preflight, ownership, preserved VLESS TLS and rejected options PASS",flush=True)
 if store_setter:
     store_setter=configure_api("vopren_xray_set_stable_store",[c.c_char_p])
