@@ -48,6 +48,10 @@ def integrate(root):
 
 qint64 IpcServer::xrayStartExclusive(const QString &cfg)
 """)
+    # Compile private WFP guard with service source in the coordinated build.
+    # The guard remains inactive until the complete owner/rollback path is wired.
+    changes["service/server/voprenDomainWfp.h"] = (HERE / "voprenDomainWfp.h").read_text(encoding="utf-8")
+    replace(SERVICE, "    #include <netioapi.h>\n", "    #include <netioapi.h>\n    #include \"voprenDomainWfp.h\"\n")
     # Payload is copied into exported recipe sources so package recipe revision
     # and existing Conan cache key change with its actual contents.
     sources = {
