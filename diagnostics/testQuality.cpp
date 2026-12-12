@@ -3,6 +3,8 @@
 #include <memory>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QNetworkProxy>
+#include <QJsonDocument>
 
 class QualityTest: public QObject {
     Q_OBJECT
@@ -19,6 +21,7 @@ private slots:
         QTest::newRow("short-download")<<1<<QString("partial");
         QTest::newRow("provider-refusal")<<2<<QString("provider_restricted");
         QTest::newRow("redirect")<<3<<QString("unavailable");
+        QTest::newRow("forbidden")<<4<<QString("provider_restricted");
     }
     void local(){
         QFETCH(int,mode);QFETCH(QString,state);
@@ -27,30 +30,42 @@ private slots:
         connect(&server,&QTcpServer::newConnection,&server,[&] {
             auto *s=server.nextPendingConnection();
             auto buffer=std::make_shared<QByteArray>();
-            connect(s,&QTcpSocket::readyRead,s,[&,s,buffer] {
+            // Consume already buffered bytes as well as subsequent fragments.
+            auto responded=std::make_shared<bool>(false);
+            auto consume=[&,s,buffer,responded] {
+                if(*responded)return;
                 *buffer+=s->readAll();
                 int end=buffer->indexOf("\r\n\r\n");if(end<0)return;
                 const auto first=buffer->left(buffer->indexOf("\r\n"));
                 const bool up=first.startsWith("POST ");
                 if(up&&buffer->size()<end+4+2048)return;
+                *responded=true;
                 ++hits;
                 QByteArray body;
                 int code=200;
                 if(mode==2)code=401;
                 else if(mode==3)code=302;
+                else if(mode==4)code=403;
                 else if(first.contains("bytes=4096"))body=QByteArray(mode==1?10:4096,'x');
                 QByteArray response="HTTP/1.1 "+QByteArray::number(code)+" Test\r\nConnection: close\r\n";
                 if(code==302)response+="Location: http://127.0.0.1:1/\r\n";
                 response+="Content-Length: "+QByteArray::number(body.size())+"\r\n\r\n"+body;
                 s->write(response);s->disconnectFromHost();
-                disconnect(s,&QTcpSocket::readyRead,s,nullptr);
-            });
+            };
+            connect(s,&QTcpSocket::readyRead,s,consume);
+            connect(s,&QTcpSocket::disconnected,s,&QObject::deleteLater);
+            consume();
         });
         QNetworkAccessManager manager;
+        // Isolated loopback fixture must never inherit machine proxy settings.
+        manager.setProxy(QNetworkProxy::NoProxy);
         QVariantMap final;
         auto *probe=new vopren::QualityProbe(&manager,QUrl(QString("http://127.0.0.1:%1").arg(server.serverPort())),4096,2048,[&](QVariantMap v){final=v;},3000);
         probe->start();
-        QTRY_COMPARE_WITH_TIMEOUT(final.value("state").toString(),state,15000);
+        auto terminal=[&]{const auto s=final.value("state").toString();return !s.isEmpty()&&s!="running";};
+        QTRY_VERIFY_WITH_TIMEOUT(terminal(),26000);
+        qInfo().noquote()<<"fixture mode"<<mode<<"hits"<<hits<<QJsonDocument::fromVariant(final).toJson(QJsonDocument::Compact);
+        QCOMPARE(final.value("state").toString(),state);
         QCOMPARE(hits,mode>=2?1:8);
         if(mode==0){
             QCOMPARE(final.value("latency_samples").toInt(),5);

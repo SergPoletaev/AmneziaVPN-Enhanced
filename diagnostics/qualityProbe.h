@@ -90,7 +90,7 @@ private:
             if(m_received>cap){m_oversize=true;reply->abort();}
         };
         connect(reply,&QNetworkReply::readyRead,this,drain);
-        connect(reply,&QNetworkReply::uploadProgress,this,[this](qint64 sent,qint64){m_sent=sent;});
+        connect(reply,&QNetworkReply::uploadProgress,this,[this](qint64 sent,qint64){m_sent=std::max(m_sent,sent);});
         QTimer::singleShot(m_timeout,reply,[this,reply]{
             if(!reply->isFinished()){m_timedOut=true;reply->abort();}
         });
@@ -100,6 +100,8 @@ private:
             const int http=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             m_lastHttp=http;
             const auto error=reply->error();
+            // Do not let queued signals from the previous reply alter the next sample.
+            QObject::disconnect(reply,nullptr,this,nullptr);
             reply->deleteLater();
             if(error==QNetworkReply::OperationCanceledError && !m_timedOut && !m_oversize){
                 finish("cancelled");return;

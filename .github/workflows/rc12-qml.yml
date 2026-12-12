@@ -88,7 +88,14 @@ jobs:
           cmake --build diagnostics-build --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir diagnostics-build -C Release --no-tests=error --output-on-failure
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $diagnosticExit=$LASTEXITCODE
+          if(Test-Path -LiteralPath diagnostics-build/QualityProbeTest.txt){Get-Content -LiteralPath diagnostics-build/QualityProbeTest.txt|Out-Host}
+          else {Write-Warning "Missing explicit QualityProbeTest report"}
+          if ($diagnosticExit -ne 0) { exit $diagnosticExit }
+          if(!(Test-Path -LiteralPath diagnostics-build/QualityProbeTest.xml)){throw "Missing QualityProbeTest XML"}
+          [xml]$quality=Get-Content -LiteralPath diagnostics-build/QualityProbeTest.xml -Raw
+          $cases=@($quality.TestCase.TestFunction|Where-Object name -eq "local")
+          if($cases.Count -ne 1 -or @($cases[0].Incident|Where-Object type -eq "pass").Count -ne 5 -or @($cases[0].Incident|Where-Object type -ne "pass").Count -ne 0){throw "Expected all five real loopback cases to pass"}
           node stage31/browser/test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --check stage31/browser/popup.mjs
@@ -120,5 +127,8 @@ jobs:
             qml-build/DomainRoutingQmlTest.txt
             qml-build/DomainRoutingQmlTest.xml
             qml-build/Testing/Temporary/LastTest.log
+            diagnostics-build/QualityProbeTest.txt
+            diagnostics-build/QualityProbeTest.xml
+            diagnostics-build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 7
