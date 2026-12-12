@@ -1,1 +1,1 @@
-request=2026-12-12-pinned-xray-loopback-router
+request=2026-12-12-pinned-xray-dns-final-query
