@@ -26,7 +26,9 @@ func TestStableWireDNS(t *testing.T){
    "fakedns":map[string]any{"ipPool":"198.18.0.0/24","poolSize":4},
    "dns":map[string]any{"tag":"vopren-internal-dns","hosts":map[string]any{"static.ru":"203.0.113.22"},"servers":[]any{
     map[string]any{"address":"fakedns","domains":[]string{"regexp:^.+$"},"skipFallback":true},
-    map[string]any{"address":upstream.addr,"finalQuery":true,"timeoutMs":1000},
+    // Explicit catch-all match is required: FakeDNS also matches all names,
+    // so disableFallbackIfMatch excludes a fallback-only real resolver.
+    map[string]any{"address":upstream.addr,"domains":[]string{"regexp:^.+$"},"finalQuery":true,"timeoutMs":1000},
    },"queryStrategy":"UseIPv4","disableFallbackIfMatch":true,"disableCache":true,"enableParallelQuery":false},
    "inbounds":[]any{map[string]any{"listen":"127.0.0.1","port":port,"protocol":"dokodemo-door","tag":"vopren-wire-dns","settings":map[string]any{"address":"127.0.0.1","port":9,"network":"tcp,udp"}}},
    "outbounds":[]any{map[string]any{"protocol":"blackhole","tag":"block"},map[string]any{"protocol":"dns","tag":"dns-handler","settings":map[string]any{"rules":[]any{map[string]any{"action":"hijack","qType":"1,28"},map[string]any{"action":"return","rCode":0}}}}},
@@ -75,13 +77,22 @@ func TestStableWireDNS(t *testing.T){
  })
  t.Run("real-resolution-still-works",func(t *testing.T){
   resolver:=inst.GetFeature(xdns.ClientType()).(xdns.Client)
-  ips,_,e:=resolver.LookupIP("actual.example.com",xdns.IPOption{IPv4Enable:true})
-  if e!=nil||len(ips)!=1||ips[0].String()!="203.0.113.10"||upstream.count("actual.example.com")==0{t.Fatalf("real resolution failed %v %v",ips,e)}
+  for _,domain:=range []string{"actual.example.com","ya.ru","chatgpt.com","overflow.ru"}{
+   before:=upstream.count(domain)
+   ips,_,e:=resolver.LookupIP(domain,xdns.IPOption{IPv4Enable:true})
+   if e!=nil||len(ips)!=1||ips[0].String()!="203.0.113.10"||upstream.count(domain)<=before{t.Fatalf("real resolution failed for %s: %v %v",domain,ips,e)}
+  }
+  ips,_,e:=resolver.LookupIP("static.ru",xdns.IPOption{IPv4Enable:true})
+  if e!=nil||len(ips)!=1||ips[0].String()!="203.0.113.22"||upstream.count("static.ru")!=0{t.Fatalf("real static resolution failed: %v %v",ips,e)}
+  // Real lookup above must not add synthetic entries or change existing ones.
+  if a:=query(addr,"udp","overflow.ru",mdns.TypeA);len(a)!=0{t.Fatal("real lookup changed synthetic capacity")}
+  if a:=query(addr,"tcp","ya.ru",mdns.TypeA);len(a)!=1||a[0].String()!=seen["ya.ru"]{t.Fatal("real lookup changed synthetic mapping")}
  })
+ overflowBeforeRestart:=upstream.count("overflow.ru")
  if e:=inst.Close();e!=nil{t.Fatal(e)};inst=nil
  inst,addr=start()
  t.Run("wire-after-core-restart",func(t *testing.T){
   for domain,want:=range seen{ips:=query(addr,"udp",domain,mdns.TypeA);if len(ips)!=1||ips[0].String()!=want{t.Fatalf("%s changed after restart: %v",domain,ips)}}
-  if a:=query(addr,"tcp","overflow.ru",mdns.TypeA);len(a)!=0||upstream.count("overflow.ru")!=0{t.Fatal("restart reset full pool")}
+  if a:=query(addr,"tcp","overflow.ru",mdns.TypeA);len(a)!=0||upstream.count("overflow.ru")!=overflowBeforeRestart{t.Fatal("restart reset full pool or leaked synthetic query")}
  })
 }
