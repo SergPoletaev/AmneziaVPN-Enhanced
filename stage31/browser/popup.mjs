@@ -1,0 +1,26 @@
+import {capturePage,normalizeHosts} from "./capture.mjs";
+const $=id=>document.getElementById(id);
+const defaults=["ya.ru","www.ozon.ru","www.avito.ru","www.gosuslugi.ru","www.sberbank.ru","vk.com","www.wildberries.ru","mail.ru","rutube.ru","github.com","www.youtube.com","chatgpt.com"];
+const stored=await chrome.storage.local.get("hosts");
+$("hosts").value=(stored.hosts||defaults).join("\n");
+const state=await chrome.storage.session.get(["phase","rows","next"]);
+$("phase").value=state.phase||"baseline";
+let rows=state.rows||[],next=state.next||0;
+const note=s=>$("status").textContent=s;
+const count=()=>note("Сохранено наблюдений: "+rows.length);
+count();
+$("phase").onchange=async()=>{await chrome.storage.session.set({phase:$("phase").value,next:0});next=0;};
+$("save").onclick=async()=>{try{const hosts=normalizeHosts($("hosts").value);await chrome.storage.local.set({hosts});next=0;await chrome.storage.session.set({next});note("Список сохранён");}catch(e){note(e.message);}};
+$("open").onclick=async()=>{try{const hosts=normalizeHosts($("hosts").value);if(next>=hosts.length)next=0;const h=hosts[next++];await chrome.storage.session.set({next});await chrome.tabs.create({url:"https://"+h+"/"});}catch(e){note(e.message);}};
+$("capture").onclick=async()=>{try{
+  if(rows.length>=200)throw Error("Лимит 200 записей. Сохраните отчёт и очистите сессию.");
+  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+  const [entry]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:capturePage});
+  if(!entry?.result||entry.result.error)throw Error("Откройте публичный сайт");
+  const verdict=$("verdict").value;
+  rows.push({...entry.result,phase:$("phase").value,verdict,utc:new Date().toISOString()});
+  await chrome.storage.session.set({rows,phase:$("phase").value});
+  count();
+}catch(e){note("Не удалось снять метрики: "+e.message);}};
+$("export").onclick=()=>{if(!rows.length){note("Нет наблюдений");return;}const url=URL.createObjectURL(new Blob([rows.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="VoPreN-browser-"+new Date().toISOString().replace(/[:.]/g,"-")+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$("clear").onclick=async()=>{if(!confirm("Очистить наблюдения текущей сессии?"))return;rows=[];next=0;await chrome.storage.session.set({rows,next});count();};
