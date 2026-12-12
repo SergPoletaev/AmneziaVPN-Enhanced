@@ -20,6 +20,8 @@ import (
 
 type voprenOptions struct {
  InterfaceIndex int      `json:"interfaceIndex"`
+ NativeTUN bool           `json:"nativeTun"`
+ SourceIPv4 string        `json:"sourceIPv4"`
  DirectDNS string        `json:"directDNS"`
  VPNDNS string           `json:"vpnDNS"`
  Direct []string         `json:"direct"`
@@ -43,9 +45,9 @@ func vopren_xray_compile_domain_profile(native, options *C.char, output **C.char
  // Go's interface name is used, not a Qt GUID or display label.
  addresses,e:=iface.Addrs();if e!=nil{return C.CString("adapter addresses unavailable")}
  hasV4:=false
- for _,a:=range addresses{if n,ok:=a.(*net.IPNet);ok&&n.IP.To4()!=nil&&n.IP.IsGlobalUnicast()&&!n.IP.IsLinkLocalUnicast(){hasV4=true;break}}
+ for _,a:=range addresses{if n,ok:=a.(*net.IPNet);ok&&n.IP.To4()!=nil&&n.IP.IsGlobalUnicast()&&!n.IP.IsLinkLocalUnicast()&&(!opt.NativeTUN||n.IP.Equal(net.ParseIP(opt.SourceIPv4))){hasV4=true;break}}
  if !hasV4{return C.CString("selected adapter has no usable IPv4")}
- compiled,e:=profile.Compile([]byte(raw),profile.Options{Interface:iface.Name,DirectDNS:opt.DirectDNS,VPNDNS:opt.VPNDNS,Direct:opt.Direct,VPNOnly:opt.VPNOnly})
+ compiled,e:=profile.Compile([]byte(raw),profile.Options{Interface:iface.Name,NativeTUN:opt.NativeTUN,SourceIPv4:opt.SourceIPv4,DirectDNS:opt.DirectDNS,VPNDNS:opt.VPNDNS,Direct:opt.Direct,VPNOnly:opt.VPNOnly})
  if e!=nil{return C.CString("unsupported native domain profile")}
  // Preflight only: no global configuration, sockets, DNS or routes changed.
  if _,e=core.LoadConfig("json",bytes.NewReader(compiled));e!=nil{return C.CString("generated profile rejected by pinned core")}

@@ -34,7 +34,8 @@ def integrate(root):
     replace(RECIPE, "    def build(self):\n        with chdir(self, self.source_folder):\n",
             (HERE / "recipe-build.inc.py.txt").read_text(encoding="utf-8")
             + "\n    def build(self):\n        with chdir(self, self.source_folder):\n            if self._is_windows:\n                self._prepare_vopren_core()\n")
-    replace(SERVICE, "#include <QNetworkInterface>\n", "#include <QNetworkInterface>\n#include <QJsonDocument>\n#include <QJsonObject>\n#include <QJsonArray>\n#include <QHostAddress>\n")
+    replace(SERVICE, "#include <QNetworkInterface>\n", "#include <QNetworkInterface>\n#include <QJsonDocument>\n#include <QJsonObject>\n#include <QJsonArray>\n#include <QHostAddress>\n#include <vector>\n")
+    replace(SERVICE, "    #include <ws2tcpip.h>\n", "    #include <ws2tcpip.h>\n    #include <iphlpapi.h>\n    #include <netioapi.h>\n")
     replace(SERVICE, "bool Xray::startXray(const QString &cfg)\n", (HERE / "service-preflight.inc.cpp").read_text(encoding="utf-8") + "\n\nbool Xray::startXray(const QString &cfg)\n")
     replace(HEADER, "#include <QString>\n", "#include <QString>\n#include <QJsonObject>\n")
     replace(HEADER, "    qint64 currentToken() const;\n", "    qint64 currentToken() const;\n    bool preflightDomainProfile(const QString &native, const QJsonObject &options) const;\n")

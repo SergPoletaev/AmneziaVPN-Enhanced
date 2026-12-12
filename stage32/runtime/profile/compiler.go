@@ -12,6 +12,8 @@ import (
 
 type Options struct {
  Interface string
+ NativeTUN bool // integrated Windows Wintun path, not the legacy SOCKS path
+ SourceIPv4 string // selected and verified by the service, required for native TUN
  DirectDNS, VPNDNS string // literal IPv4, not system DNS/hostname
  Direct, VPNOnly []string // canonical Xray full:/domain: rules
 }
@@ -53,6 +55,8 @@ func buildFreedom(tag,iface string,settings map[string]any)map[string]any{
 func Compile(native []byte,opt Options)([]byte,error){
  if len(native)>2*1024*1024{return nil,fmt.Errorf("profile too large")}
  if opt.Interface==""||len(opt.Interface)>256||strings.TrimSpace(opt.Interface)!=opt.Interface||strings.ContainsAny(opt.Interface,"\r\n\x00")||!ipv4(opt.DirectDNS)||!ipv4(opt.VPNDNS)||opt.DirectDNS==opt.VPNDNS{return nil,fmt.Errorf("invalid adapter or DNS")}
+ if opt.NativeTUN && (!ipv4(opt.SourceIPv4)||!net.ParseIP(opt.SourceIPv4).IsGlobalUnicast()||net.ParseIP(opt.SourceIPv4).IsLinkLocalUnicast()){return nil,fmt.Errorf("native TUN requires a verified uplink source")}
+ if !opt.NativeTUN&&opt.SourceIPv4!=""{return nil,fmt.Errorf("source binding requires native TUN")}
  if e:=domainRules(opt.Direct);e!=nil{return nil,e};if e:=domainRules(opt.VPNOnly);e!=nil{return nil,e}
  var n map[string]any
  if e:=json.Unmarshal(native,&n);e!=nil{return nil,e}
@@ -111,5 +115,23 @@ func Compile(native []byte,opt Options)([]byte,error){
  "dns":map[string]any{"servers":dnsServers,"queryStrategy":"UseIPv4","disableFallbackIfMatch":true,"disableCache":true,"enableParallelQuery":false},
  "inbounds":[]any{in},"outbounds":[]any{block("vopren-block"),vpn,direct,dnsOut,map[string]any{"tag":"vopren-dns-handler","protocol":"dns","settings":map[string]any{"rules":[]any{map[string]any{"action":"hijack","qType":"1,28"},map[string]any{"action":"return","rCode":0}}}}},
  "routing":map[string]any{"domainStrategy":"AsIs","rules":rules}}
+ if opt.NativeTUN{
+  // Single native packet ingress. Keep the tested rule tags unchanged;
+  // no SOCKS listener, no tun2socks process and no automatic dialer controller.
+  cfg["inbounds"]=[]any{map[string]any{"tag":"vopren-tun-socks","protocol":"tun","port":0,
+   "sniffing":in["sniffing"],"settings":map[string]any{
+    "name":"VoPreNDomains","desc":"VoPreN domain routing","mtu":1400,
+    "gateway":[]string{"169.254.254.1/32","fdfe:dcba:9876::1/128"},
+    "dns":[]string{"169.254.254.2"},
+    "autoOutboundsInterface":"",
+    "autoSystemRoutingTable":[]string{"0.0.0.0/1","128.0.0.0/1","198.18.0.0/15","169.254.254.2/32","::/1","8000::/1"},
+   }}}
+  // The native TUN is IPv4-only for application traffic in this candidate.
+  // IPv6 is captured and blocked, not silently sent through the physical path.
+  v6:=rule("vopren-tun-socks","vopren-block");v6["ip"]=[]string{"::/0"}
+  cfg["routing"].(map[string]any)["rules"]=append([]map[string]any{v6},rules...)
+  for _,out:=range []map[string]any{vpn,direct,dnsOut}{out["sendThrough"]=opt.SourceIPv4}
+  cfg["log"]=map[string]any{"loglevel":"warning","access":"none"}
+ }
  return json.Marshal(cfg)
 }
