@@ -20,9 +20,30 @@ assert c.windll.shell32.IsUserAnAdmin()
 dllpath=Path(sys.argv[1]).resolve()
 store=Path(sys.argv[2]).resolve()
 assert dllpath.name.lower()=="amnezia_xray.dll" and store.is_dir()
-os.add_dll_directory(str(dllpath.parent))
-os.environ["PATH"]=str(dllpath.parent)+os.pathsep+os.environ["PATH"]
-dll=c.CDLL(str(dllpath))
+# The pinned wintun-go loader searches the executable's directory and
+# System32, not PATH or AddDllDirectory. Python's executable is elsewhere.
+# Explicitly preload the exact installed driver DLL by absolute path and
+# retain its handle for the lifetime of the fixture. Never copy to System32.
+wintunpath=dllpath.with_name("wintun.dll")
+assert wintunpath.is_file()
+kernel=c.WinDLL("kernel32.dll",use_last_error=True)
+getmodule=kernel.GetModuleHandleW
+getmodule.argtypes=[c.c_wchar_p];getmodule.restype=c.c_void_p
+modulepath=kernel.GetModuleFileNameW
+modulepath.argtypes=[c.c_void_p,c.POINTER(c.c_wchar),c.c_uint32];modulepath.restype=c.c_uint32
+def verify_loaded_driver(handle):
+    buf=c.create_unicode_buffer(32768)
+    n=modulepath(handle,buf,len(buf))
+    assert 0<n<len(buf) and Path(buf.value).resolve()==wintunpath.resolve(),"unexpected loaded Wintun path"
+existing=getmodule("wintun.dll")
+if existing:verify_loaded_driver(existing)
+# DLL_LOAD_DIR | SYSTEM32, no writable cwd/PATH search.
+wintun=c.WinDLL(str(wintunpath),winmode=0x00000100|0x00000800)
+verify_loaded_driver(wintun._handle)
+assert getmodule("wintun.dll")==wintun._handle
+assert wintun.WintunCreateAdapter and wintun.WintunStartSession
+print("Verified exact installed Wintun module loaded in Python harness",flush=True)
+dll=c.CDLL(str(dllpath),winmode=0x00000100|0x00000800)
 def api(name,args):
     fn=getattr(dll,name);fn.argtypes=args;fn.restype=c.c_void_p;return fn
 free=dll.amnezia_xray_free;free.argtypes=[c.c_void_p];free.restype=None
@@ -140,6 +161,7 @@ try:
         check(configure(enc(cfg)))
         try:
             check(start())
+            verify_loaded_driver(getmodule("wintun.dll"))
             for name,label,spoof in (("ya.ru",b"DIRECT","chatgpt.com"),("vk.com",b"DIRECT","vk.com"),("private.ru",b"VPN","ya.ru"),("chatgpt.com",b"VPN","ya.ru")):
                 a=query(name,False);b=query(name,True);assert a==b
                 if cycle:assert a==seen[name],"synthetic mapping changed"

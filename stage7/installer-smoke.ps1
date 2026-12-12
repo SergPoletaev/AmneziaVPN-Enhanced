@@ -434,7 +434,10 @@ try {
             $report.synthetic_settings_retained)
     }
     if ($LiveRoutes) { $report.passed = ($report.passed -and $report.live_routes_passed) }
-    if ($NativeTunProbe -and !$report.native_tun_probe_passed) { throw 'Native TUN packet gate failed' }
+    if ($NativeTunProbe) {
+        $report.passed = ($report.passed -and $report.native_tun_probe_passed)
+        if (!$report.native_tun_probe_passed) { throw 'Native TUN packet gate failed' }
+    }
     if ($CleanOnly) {
         if (!$report.clean_lifecycle_passed) { throw 'Clean-only diagnostic failed; guard is not evaluated' }
         Write-Host 'Clean lifecycle diagnostic passed; full installer gate NOT passed.'
