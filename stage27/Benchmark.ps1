@@ -9,6 +9,7 @@ if($SelfTest){
         Start-BenchmarkChrome
         $r=Test-Page $FixtureUrl
         $r|ConvertTo-Json -Depth 8|Out-Host
+        if($r -is [array] -or @($r.resources).Count -lt 3 -or (@($r.resources|ForEach-Object {$_.count}|Measure-Object -Sum)[0].Sum -ne $r.counts.total) -or @($r.documents|Where-Object {$_.status -eq 200}).Count -lt 1){throw 'Resource grouping or document status invalid'}
         if(!$r.load_event -or $r.issue -or $r.counts.ok -lt 2 -or $r.counts.http_errors -lt 1 -or $r.metrics.images_ok -lt 1){throw 'Chrome fixture result not complete'}
         if((Get-EgressComparison 'a' 'a' 'b') -ne 'direct_reference' -or (Get-EgressComparison 'b' 'a' 'b') -ne 'vpn_reference' -or (Get-EgressComparison 'a' 'a' 'a') -ne 'references_not_distinct'){throw 'Reference comparison error'}
         Write-Host 'Chrome CDP public-resource counting, intentional 404 and image loading passed.'
@@ -77,14 +78,14 @@ $run.Add_Click({
             $egress[$hostName]=if($index -lt 2){if($ip){'reference_recorded'}else{'unavailable'}}else{Get-EgressComparison $ip $ref.direct $ref.vpn}
         }
         if($index -eq 1){$script:refs.tunnel_done=$true}
-        Write-Result ([ordered]@{schema=1;kind='phase';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;egress=$egress;reference_check='same endpoints compared in memory; changed exit not proof of selected VPN server'})
+        Write-Result ([ordered]@{schema=2;kind='phase';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;egress=$egress;reference_check='same endpoints compared in memory; changed exit not proof of selected VPN server'})
         Start-BenchmarkChrome
         $i=0
         foreach($url in $chosen){
             $i++;$status.Text="Проверка $i из $($chosen.Count): $(Get-PublicHost $url)"
             [Windows.Forms.Application]::DoEvents()
             $result=Test-Page $url
-            Write-Result ([ordered]@{schema=1;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
+            Write-Result ([ordered]@{schema=2;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
         }
         $status.Text="Режим завершён: $phase. Отчёт сохранён. Не закрывайте окно между режимами; выберите следующий."
     }catch{$status.Text='Ошибка запуска или записи отчёта. Проверьте наличие Chrome и доступ к папке.'}

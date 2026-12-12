@@ -1,1 +1,1 @@
-request=2026-12-12-chrome-cdp-fixture-v1
+request=2026-12-12-benchmark-v2-grouping-document-status-fixture

@@ -98,11 +98,11 @@ function Track-Event($m) {
             $key=[string]$p.requestId
             if($p.redirectResponse -and $script:Requests.ContainsKey($key)){
                 $old=$script:Requests[$key];$old.status=[int]$p.redirectResponse.status
-                $old.route=Get-RouteHint ([string]$p.redirectResponse.remoteIPAddress)
+                $old.remote_ip=[string]$p.redirectResponse.remoteIPAddress
                 $old.finished=$true
                 $script:Requests[$key+'-redirect-'+$script:Requests.Count]=$old
             }
-            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';ttfb_ms=$null}
+            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null}
         }
         'Network.responseReceived' {
             $key=[string]$p.requestId
@@ -110,7 +110,7 @@ function Track-Event($m) {
             $entry=$script:Requests[$key]
             $entry.kind=[string]$p.type
             $entry.status=[int]$p.response.status
-            $entry.route=Get-RouteHint ([string]$p.response.remoteIPAddress)
+            $entry.remote_ip=[string]$p.response.remoteIPAddress
             if($p.response.timing -and $p.response.timing.receiveHeadersEnd -ge 0){
                 $entry.ttfb_ms=[Math]::Round([double]$p.response.timing.receiveHeadersEnd,1)
             }
@@ -152,7 +152,7 @@ function Send-Cdp([string]$method,$parameters=@{},[int]$timeout=20){
     $script:Sequence++
     $id=$script:Sequence
     $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{id=$id;method=$method;params=$parameters} -Compress -Depth 12))
-    $script:Socket.SendAsync([ArraySegment[byte]]::new($bytes),[Net.WebSockets.WebSocketMessageType]::Text,$true,[Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    [void]$script:Socket.SendAsync([ArraySegment[byte]]::new($bytes),[Net.WebSockets.WebSocketMessageType]::Text,$true,[Threading.CancellationToken]::None).GetAwaiter().GetResult()
     $watch=[Diagnostics.Stopwatch]::StartNew()
     do {
         $remain=[Math]::Max(1,[int][Math]::Ceiling($timeout-$watch.Elapsed.TotalSeconds))
@@ -176,7 +176,7 @@ function Test-Page([string]$Url){
         if($ws.Host -ne '127.0.0.1' -or $ws.Port -ne $script:Port){throw 'Unexpected CDP target'}
         $script:Socket=[Net.WebSockets.ClientWebSocket]::new()
         $cts=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
-        try{$script:Socket.ConnectAsync($ws,$cts.Token).GetAwaiter().GetResult()}finally{$cts.Dispose()}
+        try{[void]$script:Socket.ConnectAsync($ws,$cts.Token).GetAwaiter().GetResult()}finally{$cts.Dispose()}
         $null=Send-Cdp 'Page.enable'
         $null=Send-Cdp 'Network.enable'
         $null=Send-Cdp 'Network.setCacheDisabled' @{cacheDisabled=$true}
@@ -201,7 +201,13 @@ function Test-Page([string]$Url){
         Stop-Page
         if($page){try{$null=Invoke-RestMethod -Uri ("http://127.0.0.1:"+$script:Port+"/json/close/"+$page.id) -TimeoutSec 5}catch{}}
     }
-    $rows=@($script:Requests.Values)
+    # Defer synchronous route lookups until after navigation timing capture.
+    # Explicit objects prevent Group-Object from treating OrderedDictionary keys as absent properties.
+    $elapsed=[Math]::Round($watch.Elapsed.TotalMilliseconds)
+    $rows=@(foreach($entry in $script:Requests.Values){
+        $entry.route=Get-RouteHint $entry.remote_ip
+        [pscustomobject]$entry
+    })
     $counts=@{
         total=$rows.Count
         ok=@($rows|Where-Object {$_.finished -and !$_.failed -and !$_.canceled -and $_.status -ge 200 -and $_.status -lt 400}).Count
@@ -210,11 +216,12 @@ function Test-Page([string]$Url){
         canceled=@($rows|Where-Object {$_.canceled}).Count
         pending=@($rows|Where-Object {!$_.finished}).Count
     }
-    $resources=@($rows|Group-Object host,kind,route|ForEach-Object {
+    $resources=@($rows|Group-Object -Property { $_.host }, { $_.kind }, { $_.route }|ForEach-Object {
         $g=@($_.Group)
-        [ordered]@{host=$g[0].host;kind=$g[0].kind;route_hint=$g[0].route;count=$g.Count;http_errors=@($g|Where-Object {$_.status -ge 400}).Count;network_errors=@($g|Where-Object {$_.failed}).Count;errors=@($g|ForEach-Object {$_.error}|Where-Object {$_}|Select-Object -Unique)}
+        [ordered]@{host=$g[0].host;kind=$g[0].kind;route_hint=$g[0].route;count=$g.Count;ok=@($g|Where-Object {$_.finished -and !$_.failed -and !$_.canceled -and $_.status -ge 200 -and $_.status -lt 400}).Count;pending=@($g|Where-Object {!$_.finished}).Count;statuses=@($g|Group-Object status|ForEach-Object {[ordered]@{code=[int]$_.Name;count=$_.Count}});http_errors=@($g|Where-Object {$_.status -ge 400}).Count;network_errors=@($g|Where-Object {$_.failed}).Count;errors=@($g|ForEach-Object {$_.error}|Where-Object {$_}|Select-Object -Unique)}
     })
-    return [ordered]@{site=(Get-PublicHost $Url);issue=$issue;load_event=[bool]$script:Navigation;wall_ms=[Math]::Round($watch.Elapsed.TotalMilliseconds);metrics=$metrics;counts=$counts;resources=$resources}
+    $documents=@($rows|Where-Object {$_.kind -eq 'Document'}|ForEach-Object {[ordered]@{host=$_.host;status=$_.status;route_hint=$_.route;finished=$_.finished;error=$_.error}})
+    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources}
 }
 function Get-Egress([string]$url){
     try{
