@@ -40,7 +40,15 @@ def main(root):
     rep(p,"        implicitWidth: 40\n        implicitHeight: 40","        implicitWidth: root.compact ? 28 : 40\n        implicitHeight: root.compact ? 28 : 40")
     rep(p,"            width: 24\n            height: 24\n            radius: 4","            width: root.compact ? 17 : 24\n            height: width\n            radius: 4")
     rep(p,"            border.color: root.checked ? AmneziaStyle.color.accentDark : AmneziaStyle.color.borderBold","            border.color: root.checked ? AmneziaStyle.color.connectionActive : AmneziaStyle.color.borderBold")
-    rep(p,"            width: 24\n            height: 24\n            visible: root.checked","            width: root.compact ? 16 : 24\n            height: width\n            visible: root.checked")
+    a=read(p)
+    start=a.index("id: check")
+    end=a.index("FocusRingType",start)
+    block=a[start:end]
+    block,n=re.subn(r"\bwidth:\s*24\b","width: root.compact ? 16 : 24",block)
+    if n!=1: raise RuntimeError("Check icon width")
+    block,n=re.subn(r"\bheight:\s*24\b","height: width",block)
+    if n!=1: raise RuntimeError("Check icon height")
+    changes[p]=a[:start]+block+a[end:]
     rep(p,"            color: AmneziaStyle.color.accentLight","            color: AmneziaStyle.color.connectionActive")
     # Add leading-content slot to the common ListItem, leave original icon
     # and trailing controls intact for every other caller.
