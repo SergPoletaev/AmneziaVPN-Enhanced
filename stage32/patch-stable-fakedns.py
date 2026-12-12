@@ -29,4 +29,6 @@ p.chmod(p.stat().st_mode | stat.S_IWRITE)
 p.write_text(s, encoding="utf-8")
 root.chmod(root.stat().st_mode | stat.S_IWRITE)
 shutil.copyfile(Path(__file__).with_name("stable-fakedns.go"), dest)
+for platform in ("windows", "other"):
+    shutil.copyfile(Path(__file__).with_name(f"stable-owner-{platform}.go"), root / f"vopren_owner_{platform}.go")
 print("Installed opt-in persistent no-reuse FakeDNS experiment")

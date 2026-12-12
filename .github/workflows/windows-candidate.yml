@@ -418,6 +418,7 @@ jobs:
           New-Item -ItemType Directory -Path $store | Out-Null
           $env:VOPREN_EXPERIMENTAL_FAKEDNS_STORE = $store
           $env:VOPREN_REQUIRE_NATIVE_STORE_ABI = '1'
+          $env:VOPREN_REQUIRE_CRASH_RECOVERY = '1'
           python ../stage32/test-native-bindings.py $dll
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package unsigned Windows x64 test installer

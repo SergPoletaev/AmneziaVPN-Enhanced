@@ -118,6 +118,36 @@ def query(domain):
         ip=ipaddress.ip_address(reply[pos+10:pos+14])
         assert ip in ipaddress.ip_network("198.18.0.0/15")
         return str(ip)
+# Optional destructive-process fixture, never touches system routes.
+# The parent owns this isolated store; child exits without closing the engine.
+if os.environ.get("VOPREN_STORE_CRASH_CHILD")=="1":
+    check(configure(compiled));check(start())
+    print(json.dumps({"crash_mapping":query("recovery.ru")}),flush=True)
+    if os.environ.get("VOPREN_STORE_CRASH_HOLD")=="1":
+        # Keep the kernel owner handle live while parent challenges it.
+        time.sleep(60)
+    os._exit(0)
+if os.environ.get("VOPREN_REQUIRE_CRASH_RECOVERY")=="1":
+    import subprocess
+    env=dict(os.environ,VOPREN_STORE_CRASH_CHILD="1",VOPREN_STORE_CRASH_HOLD="1")
+    child=subprocess.Popen([sys.executable,__file__,sys.argv[1]],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    try:
+        for line in child.stdout:
+            if line.startswith('{"crash_mapping"'):
+                crash_ip=json.loads(line)["crash_mapping"];break
+        else:raise AssertionError("child did not allocate mapping")
+        assert (Path(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"])/"mapping.lock").exists()
+        assert consume(configure(compiled)), "concurrent writer accepted"
+    finally:
+        child.kill();child.wait(timeout=10)
+    assert (Path(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"])/"mapping.lock").exists(),"abrupt termination did not leave marker"
+    check(configure(compiled))
+    try:
+        check(start())
+        assert query("recovery.ru")==crash_ip,"mapping changed after process crash"
+    finally:
+        check(stop())
+    print("Real Windows process termination, live writer exclusion and intact journal recovery PASS",flush=True)
 # Old ABI configure/start/stop with the generated config and actual
 # authenticated SOCKS TCP DNS. State directory supplied only to this process.
 seen={}

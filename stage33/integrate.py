@@ -140,6 +140,8 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
         "patch-stable-fakedns.py": "stage32/patch-stable-fakedns.py",
         "patch-strict-fakedns.py": "stage32/patch-strict-fakedns.py",
         "stable-fakedns.go": "stage32/stable-fakedns.go",
+        "stable-owner-windows.go": "stage32/stable-owner-windows.go",
+        "stable-owner-other.go": "stage32/stable-owner-other.go",
         "domain-profile-export.go": "stage32/domain-profile-export.go",
         "compiler.go": "stage32/runtime/profile/compiler.go",
         "patch-callback-lifecycle.py": "stage33/patch-callback-lifecycle.py",

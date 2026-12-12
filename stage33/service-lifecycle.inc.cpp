@@ -86,12 +86,13 @@ QString labStore()
     if (info.canonicalFilePath().compare(path, Qt::CaseInsensitive) != 0
         || !secureObject(path, true, true))
         return {};
-    for (const QString &name : {QString("mapping.jsonl"), QString("mapping.lock")}) {
+    for (const QString &name : {QString("mapping.jsonl"), QString("mapping.lock"), QString("mapping.owner")}) {
         const QString file = QDir(path).filePath(name);
         if (QFileInfo::exists(file) && !secureObject(file, false, false))
             return {};
     }
-    // Do not remove a stale lock or reset a corrupt mapping.
+    // The Go OS owner handle permits recovery only of intact v2 journals.
+    // Never remove an old marker or reset a corrupt mapping here.
     return path;
 }
 
@@ -186,25 +187,27 @@ qint64 Xray::startDomain(const QString &native, const QJsonObject &options)
         return 0;
     s.attempted = true;
     s.peer = p.peer; s.source = p.source; s.dns = p.dns; s.uplink = p.luid;
-    const auto fail = [this]() -> qint64 {
+    const auto fail = [this](const char *stage) -> qint64 {
+        qWarning() << "VoPreN native session failed at" << stage;
         if (!stopDomain())
             qCritical() << "VoPreN native domain session requires laboratory recovery";
         return 0;
     };
     if (!s.guard.begin(QCoreApplication::applicationFilePath(), p.luid, p.source, p.dns))
-        return fail();
+        return fail("wfp");
     QByteArray dir = store.toUtf8();
     if (!takeNativeError(vopren_xray_set_stable_store(dir.data())))
-        return fail();
+        return fail("store");
     s.store = true;
     // Explicit Go sockopt + sendThrough are authoritative in this mode.
     if (!takeNativeError(amnezia_xray_setsockcallback(nullptr, nullptr)))
-        return fail();
+        return fail("callback");
     amnezia_xray_setloghandler(ctxLogHandler, this);
     s.engine = true; // cleanup even if configure or Start partially fails
-    if (!takeNativeError(amnezia_xray_configure(p.config.data()))
-        || !takeNativeError(amnezia_xray_start()))
-        return fail();
+    if (!takeNativeError(amnezia_xray_configure(p.config.data())))
+        return fail("configure");
+    if (!takeNativeError(amnezia_xray_start()))
+        return fail("start");
     // Wintun and IP Helper may publish the interface asynchronously.
     for (int attempt = 0; attempt < 50 && !s.tun; ++attempt) {
         s.tun = verifiedTun();
@@ -214,7 +217,7 @@ qint64 Xray::startDomain(const QString &native, const QJsonObject &options)
     if (!s.tun || !routeMatches(s.peer, s.uplink, s.source, true)
         || !routeMatches(s.dns, s.uplink, s.source, true)
         || !flushDomainDns() || !s.guard.allowTun(s.tun))
-        return fail();
+        return fail("adapter-route-dns-wfp");
     m_exclusive = true;
     m_currentToken = ++m_lastToken;
     m_ownerTimer.start();
