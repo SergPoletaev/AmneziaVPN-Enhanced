@@ -1,1 +1,1 @@
-request=2026-12-12-rc12-browser-benchmark-import-maintenance-v2
+request=2026-12-12-browser-report-boundary-explicit-reports

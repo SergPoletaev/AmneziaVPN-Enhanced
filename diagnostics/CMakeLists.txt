@@ -6,7 +6,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network Test Quick Concurrent)
 enable_testing()
 add_executable(test_egress testEgress.cpp)
 target_link_libraries(test_egress PRIVATE Qt6::Core Qt6::Network Qt6::Test)
-add_test(NAME EgressProbeTest COMMAND test_egress)
+add_test(NAME EgressProbeTest COMMAND test_egress -o "${CMAKE_CURRENT_BINARY_DIR}/EgressProbeTest.txt,txt" -o "${CMAKE_CURRENT_BINARY_DIR}/EgressProbeTest.xml,xml")
 # Compile the actual patched controller, not a substitute.
 add_library(system_controller_compile OBJECT ../candidate/client/ui/controllers/systemController.cpp ../candidate/client/ui/controllers/systemController.h)
 target_link_libraries(system_controller_compile PRIVATE Qt6::Core Qt6::Network Qt6::Quick Qt6::Concurrent)
@@ -17,4 +17,4 @@ add_test(NAME QualityProbeTest COMMAND test_quality -o "${CMAKE_CURRENT_BINARY_D
 
 add_executable(test_browser_report testBrowserReport.cpp)
 target_link_libraries(test_browser_report PRIVATE Qt6::Core Qt6::Test)
-add_test(NAME BrowserReportTest COMMAND test_browser_report)
+add_test(NAME BrowserReportTest COMMAND test_browser_report -o "${CMAKE_CURRENT_BINARY_DIR}/BrowserReportTest.txt,txt" -o "${CMAKE_CURRENT_BINARY_DIR}/BrowserReportTest.xml,xml")

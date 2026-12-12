@@ -89,18 +89,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir diagnostics-build -C Release --no-tests=error --output-on-failure
           $diagnosticExit=$LASTEXITCODE
-          if(Test-Path -LiteralPath diagnostics-build/QualityProbeTest.txt){Get-Content -LiteralPath diagnostics-build/QualityProbeTest.txt|Out-Host}
-          else {Write-Warning "Missing explicit QualityProbeTest report"}
+          foreach($name in @("EgressProbeTest","QualityProbeTest","BrowserReportTest")){
+            $report="diagnostics-build/$name.txt"
+            if(Test-Path -LiteralPath $report){Get-Content -LiteralPath $report|Out-Host}
+            else {Write-Warning "Missing explicit $name report"}
+          }
           if ($diagnosticExit -ne 0) { exit $diagnosticExit }
           if(!(Test-Path -LiteralPath diagnostics-build/QualityProbeTest.xml)){throw "Missing QualityProbeTest XML"}
           [xml]$quality=Get-Content -LiteralPath diagnostics-build/QualityProbeTest.xml -Raw
           $cases=@($quality.TestCase.TestFunction|Where-Object name -eq "local")
           if($cases.Count -ne 1 -or @($cases[0].Incident|Where-Object type -eq "pass").Count -ne 5 -or @($cases[0].Incident|Where-Object type -ne "pass").Count -ne 0){throw "Expected all five real loopback cases to pass"}
+          if(!(Test-Path -LiteralPath diagnostics-build/BrowserReportTest.xml)){throw "Missing BrowserReportTest XML"}
+          [xml]$browser=Get-Content -LiteralPath diagnostics-build/BrowserReportTest.xml -Raw
+          foreach($name in @("hosts","report","limits")){
+            $case=@($browser.TestCase.TestFunction|Where-Object name -eq $name)
+            if($case.Count -ne 1 -or @($case[0].Incident|Where-Object type -eq "pass").Count -ne 1 -or @($case[0].Incident|Where-Object type -ne "pass").Count -ne 0){throw "BrowserReportTest $name did not explicitly pass"}
+          }
           node stage31/browser/test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --check stage31/browser/popup.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate read-only maintenance observer
+        if: always()
+        id: maintenance
         shell: powershell
         run: |
           $tokens=$null; $errors=$null
@@ -108,6 +119,7 @@ jobs:
           if($errors.Count){throw ($errors|Out-String)}
           & ./installer/diagnostics/Maintenance-Observer.ps1 -SelfTest
       - uses: actions/upload-artifact@v7
+        if: always() && steps.maintenance.outcome == 'success'
         with:
           name: VoPreN-Maintenance-Observer
           path: installer/diagnostics/
@@ -127,8 +139,12 @@ jobs:
             qml-build/DomainRoutingQmlTest.txt
             qml-build/DomainRoutingQmlTest.xml
             qml-build/Testing/Temporary/LastTest.log
+            diagnostics-build/EgressProbeTest.txt
+            diagnostics-build/EgressProbeTest.xml
             diagnostics-build/QualityProbeTest.txt
             diagnostics-build/QualityProbeTest.xml
+            diagnostics-build/BrowserReportTest.txt
+            diagnostics-build/BrowserReportTest.xml
             diagnostics-build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 7

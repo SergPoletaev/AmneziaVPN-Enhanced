@@ -6,7 +6,7 @@ class BrowserReportTest:public QObject{
 private slots:
  void hosts(){
   QCOMPARE(vopren::benchmarkHosts("YA.RU\nvk.com ya.ru"),QStringList({"ya.ru","vk.com"}));
-  for(const QString s:{"https://ya.ru","ya.ru/path","192.168.1.1","foo.local","a:b.com","a@b.com","x.*.com"})QVERIFY(vopren::benchmarkHosts(s).isEmpty());
+  for(const QString s:{"https://ya.ru","ya.ru/path","192.168.1.1","foo.local","a:b.com","a@b.com","x.*.com"})QVERIFY2(vopren::benchmarkHosts(s).isEmpty(),qPrintable(s));
  }
  void report(){
   QByteArray bytes=R"({"schema":1,"kind":"browser_observation","site":"ya.ru","phase":"baseline","verdict":"works","navigation":{"load_ms":100},"private":"secret"}
@@ -22,8 +22,16 @@ private slots:
   QVERIFY(!QJsonDocument::fromVariant(result).toJson().contains("secret"));
  }
  void limits(){
-  QByteArray bytes(262145,'a');QBuffer b(&bytes);b.open(QIODevice::ReadOnly);
-  QCOMPARE(vopren::summarizeBrowserReport(b).value("error").toString(),QString("limit"));
+  for(int n:{262145,262146,300000}){
+   QByteArray bytes(n,'a');QBuffer b(&bytes);QVERIFY(b.open(QIODevice::ReadOnly));
+   QCOMPARE(vopren::summarizeBrowserReport(b).value("error").toString(),QString("limit"));
+  }
+  QByteArray valid=R"({"schema":1,"kind":"browser_observation","site":"ya.ru","phase":"baseline","verdict":"works"})";
+  QBuffer finalLine(&valid);QVERIFY(finalLine.open(QIODevice::ReadOnly));
+  QCOMPARE(vopren::summarizeBrowserReport(finalLine).value("accepted").toInt(),1);
+  QByteArray padded=valid+QByteArray(262144-valid.size(),' ');
+  QBuffer boundary(&padded);QVERIFY(boundary.open(QIODevice::ReadOnly));
+  QCOMPARE(vopren::summarizeBrowserReport(boundary).value("accepted").toInt(),1);
  }
 };
 QTEST_GUILESS_MAIN(BrowserReportTest)

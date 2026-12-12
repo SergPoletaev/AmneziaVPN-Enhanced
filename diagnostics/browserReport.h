@@ -16,6 +16,8 @@ namespace vopren {
 inline QString benchmarkHost(QString s) {
     s=s.trimmed().toLower();
     if(s.endsWith('.'))s.chop(1);
+    // Validate raw input before IDNA conversion; do not let normalization hide URL syntax.
+    if(s.isEmpty()||s.size()>253||s.contains(QRegularExpression("[/:@?#%*\\\\\\s]")))return {};
     const auto ace=QString::fromLatin1(QUrl::toAce(s));
     static const QRegularExpression valid("^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$");
     static const QRegularExpression local("\\.(localhost|local|lan|internal|home|test|invalid|onion|corp)$");
@@ -44,9 +46,12 @@ inline QVariantMap summarizeBrowserReport(QIODevice &input){
     int lines=0,invalid=0,bytes=0;
     const auto names=benchmarkPhases();
     while(!input.atEnd()){
-        auto line=input.readLine(262145);
+        // QIODevice may reserve a byte for its terminating NUL. Read beyond
+        // the allowed limit and also reject a truncated physical line.
+        auto line=input.readLine(262146);
         bytes+=line.size();
-        if(bytes>4*1024*1024||line.size()>262144)return {{"error","limit"}};
+        if(bytes>4*1024*1024||line.size()>262144||(!line.endsWith('\n')&&!input.atEnd()))return {{"error","limit"}};
+        if(line.isEmpty()&&!input.atEnd())return {{"error","read"}};
         if(lines==0&&line.startsWith("\xef\xbb\xbf"))line.remove(0,3);
         if(line.trimmed().isEmpty())continue;
         if(++lines>400)return {{"error","limit"}};
