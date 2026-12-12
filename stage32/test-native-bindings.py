@@ -1,0 +1,118 @@
+"""Windows DLL smoke: native C ABI, generated profile, DNS and restart.
+
+All network endpoints are loopback or TEST-NET addresses. No installer,
+TUN, system DNS, route or firewall changes. No real credentials.
+"""
+import ctypes as c
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import sys
+import time
+
+dll=c.CDLL(str(Path(sys.argv[1]).resolve()))
+free=dll.amnezia_xray_free
+free.argtypes=[c.c_void_p]
+free.restype=None
+def configure_api(name,args):
+    fn=getattr(dll,name)
+    fn.argtypes=args
+    fn.restype=c.c_void_p
+    return fn
+compile_profile=configure_api("vopren_xray_compile_domain_profile",[c.c_char_p,c.c_char_p,c.POINTER(c.c_void_p)])
+configure=configure_api("amnezia_xray_configure",[c.c_char_p])
+start=configure_api("amnezia_xray_start",[])
+stop=configure_api("amnezia_xray_stop",[])
+# Existing native ABI exports remain available.
+assert getattr(dll,"amnezia_xray_setsockcallback")
+assert getattr(dll,"amnezia_xray_setloghandler")
+def consume(p):
+    if not p: return None
+    try: return c.string_at(p)
+    finally: free(p)
+def check(p):
+    error=consume(p)
+    if error: raise RuntimeError(error.decode("utf-8",errors="replace"))
+def encode(v): return json.dumps(v,separators=(",",":")).encode()
+with socket.socket() as s:
+    s.bind(("127.0.0.1",0))
+    port=s.getsockname()[1]
+native={"log":{"loglevel":"error"},"inbounds":[{"listen":"127.0.0.1","port":port,"protocol":"socks","settings":{"auth":"password","udp":True,"accounts":[{"user":"fixture","pass":"fixture"}]}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.10","port":443,"users":[{"id":"a33ca7b4-59a5-43f0-8dc5-7303fb621e67","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"fixture.example.com","allowInsecure":False}}}]}
+opts={"interfaceIndex":int(os.environ["VOPREN_TEST_IFINDEX"]),"directDNS":"192.0.2.53","vpnDNS":"198.51.100.53","direct":["domain:ru","full:vk.com"],"vpnOnly":["full:private.ru"]}
+out=c.c_void_p()
+check(compile_profile(encode(native),encode(opts),c.byref(out)))
+assert out.value
+compiled=consume(out.value)
+parsed=json.loads(compiled)
+assert parsed["outbounds"][1]["settings"]==native["outbounds"][0]["settings"]
+assert parsed["outbounds"][1]["streamSettings"]["tlsSettings"]==native["outbounds"][0]["streamSettings"]["tlsSettings"]
+assert parsed["outbounds"][1]["streamSettings"]["sockopt"]["interface"]
+for invalid in [dict(opts,interfaceIndex=0),dict(opts,interfaceIndex=2147483647),dict(opts,directDNS="invalid"),dict(opts,unexpected=True)]:
+    out=c.c_void_p()
+    error=consume(compile_profile(encode(native),encode(invalid),c.byref(out)))
+    assert error and not out.value,"invalid options accepted"
+print("Native C profile preflight, ownership, preserved VLESS TLS and rejected options PASS",flush=True)
+def read(s,n):
+    b=bytearray()
+    while len(b)<n:
+        part=s.recv(n-len(b))
+        if not part: raise EOFError("short socket response")
+        b+=part
+    return bytes(b)
+def query(domain):
+    with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
+        s.settimeout(5)
+        s.sendall(b"\x05\x01\x02")
+        assert read(s,2)==b"\x05\x02"
+        s.sendall(b"\x01\x07fixture\x07fixture")
+        assert read(s,2)==b"\x01\x00"
+        # DNS is intercepted inside the core before any external connection.
+        s.sendall(b"\x05\x01\x00\x01"+socket.inet_aton("203.0.113.53")+b"\x00\x35")
+        r=read(s,4);assert r[:2]==b"\x05\x00",r
+        if r[3]==1: read(s,4)
+        elif r[3]==4: read(s,16)
+        elif r[3]==3: read(s,read(s,1)[0])
+        else: raise AssertionError("unexpected SOCKS reply")
+        read(s,2)
+        name=b"".join(bytes([len(x)])+x.encode("ascii") for x in domain.split("."))+b"\x00"
+        request=struct.pack("!6H",0x7321,0x0100,1,0,0,0)+name+struct.pack("!HH",1,1)
+        s.sendall(struct.pack("!H",len(request))+request)
+        reply=read(s,struct.unpack("!H",read(s,2))[0])
+        ident,flags,qd,an,ns,ar=struct.unpack("!6H",reply[:12])
+        assert ident==0x7321 and flags&0x8000 and flags&0xf==0 and qd==1 and an==1 and ns==ar==0,reply.hex()
+        # Parse compressed or uncompressed answer name safely.
+        pos=12
+        def skip_name(pos):
+            while pos<len(reply):
+                n=reply[pos];pos+=1
+                if n==0:return pos
+                if n&0xc0==0xc0:return pos+1
+                assert n<=63
+                pos+=n
+            raise AssertionError("bad DNS name")
+        pos=skip_name(pos)+4
+        pos=skip_name(pos)
+        typ,cls,ttl,rdlen=struct.unpack("!HHIH",reply[pos:pos+10])
+        assert (typ,cls,rdlen)==(1,1,4)
+        ip=ipaddress.ip_address(reply[pos+10:pos+14])
+        assert ip in ipaddress.ip_network("198.18.0.0/15")
+        return str(ip)
+# Old ABI configure/start/stop with the generated config and actual
+# authenticated SOCKS TCP DNS. State directory supplied only to this process.
+seen={}
+for cycle in range(2):
+    check(configure(compiled))
+    try:
+        check(start())
+        for domain in ["ya.ru","chatgpt.com","private.ru","vk.com"]:
+            got=query(domain)
+            if cycle==0: seen[domain]=got
+            else: assert got==seen[domain],"mapping changed across DLL restart"
+        assert len(set(seen.values()))==len(seen)
+    finally:
+        check(stop())
+    assert not (Path(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"])/"mapping.lock").exists(),"store still locked"
+print("Native DLL configure/start/stop, authenticated SOCKS DNS, persistent restart PASS",flush=True)

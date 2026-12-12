@@ -1,0 +1,90 @@
+name: VoPreN experimental native Xray bindings gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/stage33-bindings-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vopren-stage33-bindings
+  cancel-in-progress: false
+jobs:
+  native-bindings:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: stage32/runtime/go.sum
+      - name: Prepare exact core and bindings source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location stage32/runtime
+          try {
+            $info = go mod download -json github.com/amnezia-vpn/amnezia-xray-core@v1.260728.0 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or !$info.Dir -or $info.Version -ne 'v1.260728.0') { throw 'Unexpected core version' }
+          } finally { Pop-Location }
+          $core = Join-Path $env:RUNNER_TEMP 'vopren-native-core'
+          python -c "import shutil,sys; shutil.copytree(sys.argv[1],sys.argv[2])" $info.Dir $core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($script in @('patch-explicit-binding.py','patch-stable-fakedns.py','patch-strict-fakedns.py')) {
+            python "stage32/$script" $core
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'bindings-1.5.0.zip'
+          Invoke-WebRequest -Uri 'https://github.com/amnezia-vpn/amnezia-xray-bindings/archive/refs/tags/v1.5.0.zip' -OutFile $zip
+          $bindings = Join-Path $env:RUNNER_TEMP 'vopren-native-bindings'
+          python stage32/prepare-native-bindings.py $zip $bindings $core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VOPREN_BINDINGS_SRC=$bindings" >> $env:GITHUB_ENV
+      - name: Compile actual Windows C shared library
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gcc = Get-Command gcc.exe -ErrorAction SilentlyContinue
+          if (!$gcc) {
+            foreach ($p in @('C:\mingw64\bin','C:\msys64\mingw64\bin','C:\msys64\ucrt64\bin')) {
+              if (Test-Path (Join-Path $p 'gcc.exe')) { $env:PATH = "$p;$env:PATH"; break }
+            }
+          }
+          gcc --version
+          if ($LASTEXITCODE -ne 0) { throw 'No MinGW GCC' }
+          $env:CGO_ENABLED = '1'
+          $env:GOARCH = 'amd64'
+          $env:GOOS = 'windows'
+          $output = Join-Path $env:RUNNER_TEMP 'vopren-native-output'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          Push-Location $env:VOPREN_BINDINGS_SRC
+          try {
+            go build -mod=mod -trimpath -ldflags=-w -buildmode=c-shared -o (Join-Path $output 'amnezia_xray.dll') .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          "VOPREN_BINDINGS_OUT=$output" >> $env:GITHUB_ENV
+      - name: Exercise native ABI and two DNS lifecycle cycles
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1
+          if (!$route) { throw 'No IPv4 default route' }
+          $env:VOPREN_TEST_IFINDEX = "$($route.InterfaceIndex)"
+          $store = Join-Path $env:RUNNER_TEMP 'vopren-native-dns-fixture'
+          New-Item -ItemType Directory -Path $store | Out-Null
+          $env:VOPREN_EXPERIMENTAL_FAKEDNS_STORE = $store
+          python stage32/test-native-bindings.py (Join-Path $env:VOPREN_BINDINGS_OUT 'amnezia_xray.dll')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $header = Get-Content (Join-Path $env:VOPREN_BINDINGS_OUT 'amnezia_xray.h') -Raw
+          if (!$header.Contains('vopren_xray_compile_domain_profile')) { throw 'Generated C header missing export' }
+          Get-FileHash (Join-Path $env:VOPREN_BINDINGS_OUT 'amnezia_xray.dll') -Algorithm SHA256 | Format-List
+      - name: Archive experimental binary (not installable client)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoPreN-experimental-Xray-bindings-LAB-ONLY
+          path: ${{ env.VOPREN_BINDINGS_OUT }}
+          if-no-files-found: error
+          retention-days: 3
