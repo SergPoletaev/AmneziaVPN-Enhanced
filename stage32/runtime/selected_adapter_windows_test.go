@@ -6,7 +6,6 @@ import (
  "context"
  "fmt"
  "io"
- "math/bits"
  "net"
  "os"
  "strconv"
@@ -44,7 +43,9 @@ func TestWindowsSelectedAdapter(t *testing.T){
    rc,e:=sc.SyscallConn();if e!=nil{t.Fatal(e)}
    var val int;var se error
    if e=rc.Control(func(fd uintptr){val,se=syscall.GetsockoptInt(syscall.Handle(fd),syscall.IPPROTO_IP,31)});e!=nil||se!=nil{t.Fatalf("IP_UNICAST_IF readback: %v %v",e,se)}
-   if got:=bits.ReverseBytes32(uint32(val));got!=uint32(idx){t.Fatalf("IP_UNICAST_IF=%d want %d",got,idx)}
+   // Winsock IP_UNICAST_IF: SET uses network byte order; GET returns host byte order.
+   if got:=uint32(val);got!=uint32(idx){t.Fatalf("IP_UNICAST_IF=%d want %d",got,idx)}
+   t.Logf("IP_UNICAST_IF readback=%d (host byte order)",val)
    host,_,e:=net.SplitHostPort(c.LocalAddr().String());if e!=nil||!net.ParseIP(host).Equal(ip){t.Fatalf("source address mismatch: %v",e)}
    if _,e=c.Write([]byte("vopren"));e!=nil{t.Fatal(e)}
    b:=make([]byte,6)
