@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc13-conan-json-stdout-fix-compatible-cache
+request=2026-12-13-rc13-ownership-test-windows-sdk-link

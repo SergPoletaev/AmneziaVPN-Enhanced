@@ -123,6 +123,11 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     replace(V, '    qDebug() << "Reconnect triggered. Reconnecting to the server";',
             '    // Native session heartbeat validates changes without opening a direct gap.\n    // Automatic replacement remains blocked until atomic reconnect is proven.\n    if (m_vpnConfiguration.value("voprenNativeDomain").toBool())\n        return;\n    qDebug() << "Reconnect triggered. Reconnecting to the server";')
     replace("service/server/CMakeLists.txt", "        Advapi32\n", "        Advapi32\n        Fwpuclnt\n")
+    # The ownership regression target also compiles the real service xray.cpp.
+    # Keep its Windows SDK imports in sync with the actual service target.
+    replace("client/tests/domainRouting/CMakeLists.txt",
+            "target_link_libraries(test_domain_routing_ownership PRIVATE Qt6::Network Qt6::Core5Compat Qt6::Test ${_domain_test_xray} ws2_32)",
+            "target_link_libraries(test_domain_routing_ownership PRIVATE Qt6::Network Qt6::Core5Compat Qt6::Test ${_domain_test_xray} ws2_32 iphlpapi Fwpuclnt Advapi32)")
     p = "client/ui/qml/Pages2/PageSettingsAbout.qml"
     if read(p).count("VoPreN 1.0.0 RC12") != 2:
         raise RuntimeError("RC13 About version anchor")
