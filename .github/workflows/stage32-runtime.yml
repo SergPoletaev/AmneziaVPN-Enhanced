@@ -1,0 +1,34 @@
+name: VoPreN pinned Xray runtime gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/stage32-runtime-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vopren-stage32-runtime
+  cancel-in-progress: false
+jobs:
+  xray-loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: stage32/runtime/go.sum
+      - name: Validate policy and generate exact runtime fixture
+        run: |
+          node stage32/test-domain-policy.mjs
+          node stage32/generate-runtime-fixture.mjs
+      - name: Run pinned Amnezia Xray Core against two local HTTP endpoints
+        working-directory: stage32/runtime
+        run: |
+          go list -mod=mod -m -json github.com/xtls/xray-core
+          go test -mod=mod -v -count=1 -timeout=120s .
+      - name: Verify browser dependency comparator
+        run: node stage31/browser/test-analyze.mjs
