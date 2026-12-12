@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-12-rc10-domain-test-explicit-diagnostics
+request=2026-12-12-vopren-rc11-stage26-stage28-registered-maintenance

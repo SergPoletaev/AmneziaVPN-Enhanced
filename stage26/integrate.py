@@ -255,8 +255,9 @@ void AppSplitTunnelingUiController::toggleSplitTunneling(bool enabled)""")
     rep(p,"text: ServersUiController.defaultServerName",
         'text: ServersUiController.defaultServerName === "Amnezia Premium" ? qsTr("Premium subscription (external provider)") : ServersUiController.defaultServerName')
     p=P+"PageSettingsAbout.qml"
-    a=read(p).replace("VoPreN 1.0.0-rc10 (\" + SettingsController.getAppVersion() + \")","VoPreN 1.0.0 development candidate")
+    a=read(p).replace("VoPreN 1.0.0-rc10 (\" + SettingsController.getAppVersion() + \")","VoPreN 1.0.0 RC11")
     changes[p]=a
+    changes[CTRL]=read(CTRL).replace("RC10 - TEST VM ONLY","RC11 - TEST VM ONLY")
     messages={
         "PageSettingsAppSplitTunneling":{"Select entire list":"Выделить всё","Selected: %1":"Выделено: %1","Delete selected entries?":"Удалить выделенные записи?","Copy selected to clipboard":"Копировать выделенное","Delete selected":"Удалить выделенное","Select entry":"Выбрать запись"},
         "AppSplitTunnelingUiController":{"The list changed or the operation failed. Select the entries again.":"Список изменился или операция не выполнена. Выделите записи заново.","Selected entries processed":"Операция с выделенными записями завершена"},
