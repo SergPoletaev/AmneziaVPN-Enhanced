@@ -1,0 +1,25 @@
+    def _prepare_vopren_core(self):
+        # Run only for the Windows recipe. The upstream bindings ZIP is still
+        # checked by its original pinned SHA256 in source().
+        payload = Path(self.source_folder) / "vopren"
+        mod = Path(self.source_folder) / "go.mod"
+        original = mod.read_text(encoding="utf-8")
+        if not original.startswith("module xray_binding\n") or "github.com/amnezia-vpn/amnezia-xray-core v1.260728.0" not in original:
+            raise ConanInvalidConfiguration("Unexpected native Xray module identity")
+        self.run("go mod download -json github.com/amnezia-vpn/amnezia-xray-core@v1.260728.0 > vopren-core-download.json")
+        info = json.loads((Path(self.source_folder) / "vopren-core-download.json").read_text(encoding="utf-8"))
+        if info.get("Path") != "github.com/amnezia-vpn/amnezia-xray-core" or info.get("Version") != "v1.260728.0":
+            raise ConanInvalidConfiguration("Unexpected Xray core version")
+        if not info.get("Sum") or not info.get("Dir"):
+            raise ConanInvalidConfiguration("Missing Xray module integrity metadata")
+        temp = Path(tempfile.mkdtemp(prefix="vopren-core-", dir=self.build_folder))
+        core = temp / "core"
+        shutil.copytree(info["Dir"], core)
+        for patch in ("patch-explicit-binding.py", "patch-stable-fakedns.py", "patch-strict-fakedns.py"):
+            subprocess.run([sys.executable, str(payload / patch), str(core)], check=True)
+        subprocess.run([sys.executable, str(payload / "patch-callback-lifecycle.py"), self.source_folder], check=True)
+        shutil.copyfile(payload / "domain-profile-export.go", Path(self.source_folder) / "vopren_domain_windows.go")
+        profile = Path(self.source_folder) / "voprenprofile"
+        profile.mkdir()
+        shutil.copyfile(payload / "compiler.go", profile / "compiler.go")
+        self.run("go mod edit " + shlex.quote("-replace=github.com/xtls/xray-core=" + core.resolve().as_posix()))
