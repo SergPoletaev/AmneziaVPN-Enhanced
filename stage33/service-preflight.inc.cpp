@@ -28,7 +28,7 @@ bool nativeTunAvailable()
     return true;
 }
 
-bool selectUplink(const QHostAddress &peer, int &index, QString &source, QString &dns)
+bool selectUplink(const QHostAddress &peer, int &index, QString &source, QString &dns, quint64 &luid)
 {
     // Select before the new TUN exists; use Windows' best route and source
     // rather than relying on interface enumeration order or display names.
@@ -47,6 +47,7 @@ bool selectUplink(const QHostAddress &peer, int &index, QString &source, QString
         || (row.Type != IF_TYPE_ETHERNET_CSMACD && row.Type != IF_TYPE_IEEE80211))
         return false;
     index = static_cast<int>(route.InterfaceIndex);
+    luid = route.InterfaceLuid.Value;
     const QHostAddress src(ntohl(bestSource.Ipv4.sin_addr.s_addr));
     if (!validDns4(src))
         return false;
@@ -97,12 +98,16 @@ bool selectUplink(const QHostAddress &peer, int &index, QString &source, QString
     return false;
 }
 }
-#endif
 
-bool Xray::preflightDomainProfile(const QString &native, const QJsonObject &options) const
+struct PreparedDomain {
+    QByteArray config;
+    QHostAddress peer, source, dns;
+    int index = 0;
+    quint64 luid = 0;
+};
+bool prepareDomain(const QString &native, const QJsonObject &options, PreparedDomain &prepared)
 {
-#ifdef Q_OS_WIN
-    if (m_currentToken != 0 || native.size() > 2 * 1024 * 1024 || !nativeTunAvailable())
+    if (native.size() > 2 * 1024 * 1024 || !nativeTunAvailable())
         return false;
     const QJsonDocument doc = QJsonDocument::fromJson(native.toUtf8());
     if (!doc.isObject())
@@ -124,7 +129,8 @@ bool Xray::preflightDomainProfile(const QString &native, const QJsonObject &opti
         return false;
     int index = 0;
     QString source, dns;
-    if (!selectUplink(peer, index, source, dns))
+    quint64 luid = 0;
+    if (!selectUplink(peer, index, source, dns, luid))
         return false;
     QJsonObject verified = options;
     verified.insert("interfaceIndex", index);
@@ -140,9 +146,26 @@ bool Xray::preflightDomainProfile(const QString &native, const QJsonObject &opti
     const bool success = error == nullptr && output != nullptr;
     if (error)
         amnezia_xray_free(error);
+    if (success) {
+        prepared.config = QByteArray(output);
+        prepared.peer = peer;
+        prepared.source = QHostAddress(source);
+        prepared.dns = QHostAddress(dns);
+        prepared.index = index;
+        prepared.luid = luid;
+    }
     if (output)
         amnezia_xray_free(output);
     return success;
+}
+}
+#endif
+
+bool Xray::preflightDomainProfile(const QString &native, const QJsonObject &options) const
+{
+#ifdef Q_OS_WIN
+    PreparedDomain prepared;
+    return !m_currentToken && !nativeDomainActive() && prepareDomain(native, options, prepared);
 #else
     Q_UNUSED(native)
     Q_UNUSED(options)

@@ -12,6 +12,8 @@ import (
  "encoding/json"
  "io"
  "net"
+ "os"
+ "path/filepath"
  "strings"
 
  "github.com/xtls/xray-core/core"
@@ -52,5 +54,19 @@ func vopren_xray_compile_domain_profile(native, options *C.char, output **C.char
  // Preflight only: no global configuration, sockets, DNS or routes changed.
  if _,e=core.LoadConfig("json",bytes.NewReader(compiled));e!=nil{return C.CString("generated profile rejected by pinned core")}
  *output=C.CString(string(compiled))
+ return nil
+}
+
+//export vopren_xray_set_stable_store
+func vopren_xray_set_stable_store(path *C.char) *C.char {
+ if server!=nil||path==nil{return C.CString("engine busy or missing store")}
+ dir:=C.GoString(path)
+ if dir==""{
+  if e:=os.Unsetenv("VOPREN_EXPERIMENTAL_FAKEDNS_STORE");e!=nil{return C.CString("store reset failed")}
+  return nil
+ }
+ if !filepath.IsAbs(dir){return C.CString("invalid store path")}
+ if info,e:=os.Stat(dir);e!=nil||!info.IsDir(){return C.CString("store unavailable")}
+ if e:=os.Setenv("VOPREN_EXPERIMENTAL_FAKEDNS_STORE",dir);e!=nil{return C.CString("store selection failed")}
  return nil
 }
