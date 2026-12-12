@@ -80,7 +80,7 @@ jobs:
           [xml]$xml=Get-Content -LiteralPath 'qml-build/DomainRoutingQmlTest.xml' -Raw
           $case=@($xml.TestCase.TestFunction|Where-Object name -eq 'loadPage')
           if($case.Count -ne 1 -or @($case[0].Incident|Where-Object type -eq 'pass').Count -ne 1 -or @($case[0].Incident|Where-Object type -ne 'pass').Count -ne 0){throw 'QML loadPage did not explicitly pass'}
-      - name: Validate browser companion
+      - name: Validate native diagnostics and browser companion
         shell: pwsh
         run: |
           cmake -S diagnostics -B diagnostics-build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"

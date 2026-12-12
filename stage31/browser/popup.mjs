@@ -13,12 +13,15 @@ $("phase").onchange=async()=>{await chrome.storage.session.set({phase:$("phase")
 $("save").onclick=async()=>{try{const hosts=normalizeHosts($("hosts").value);await chrome.storage.local.set({hosts});next=0;await chrome.storage.session.set({next});note("Список сохранён");}catch(e){note(e.message);}};
 $("open").onclick=async()=>{try{const hosts=normalizeHosts($("hosts").value);if(next>=hosts.length)next=0;const h=hosts[next++];await chrome.storage.session.set({next});await chrome.tabs.create({url:"https://"+h+"/"});}catch(e){note(e.message);}};
 $("capture").onclick=async()=>{try{
-  if(rows.length>=200)throw Error("Лимит 200 записей. Сохраните отчёт и очистите сессию.");
+  if(rows.length>=400)throw Error("Лимит 400 записей. Сохраните отчёт и очистите сессию.");
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
   const [entry]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:capturePage});
   if(!entry?.result||entry.result.error)throw Error("Откройте публичный сайт");
   const verdict=$("verdict").value;
-  rows.push({...entry.result,phase:$("phase").value,verdict,utc:new Date().toISOString()});
+  const row={...entry.result,phase:$("phase").value,verdict,utc:new Date().toISOString()};
+  const candidate=[...rows,row];
+  if(new TextEncoder().encode(candidate.map(r=>JSON.stringify(r)).join("\n")+"\n").length>4*1024*1024)throw Error("Лимит отчёта 4 МиБ. Сохраните и очистите сессию.");
+  rows=candidate;
   await chrome.storage.session.set({rows,phase:$("phase").value});
   count();
 }catch(e){note("Не удалось снять метрики: "+e.message);}};

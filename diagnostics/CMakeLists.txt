@@ -14,3 +14,7 @@ target_link_libraries(system_controller_compile PRIVATE Qt6::Core Qt6::Network Q
 add_executable(test_quality testQuality.cpp)
 target_link_libraries(test_quality PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME QualityProbeTest COMMAND test_quality -o "${CMAKE_CURRENT_BINARY_DIR}/QualityProbeTest.txt,txt" -o "${CMAKE_CURRENT_BINARY_DIR}/QualityProbeTest.xml,xml")
+
+add_executable(test_browser_report testBrowserReport.cpp)
+target_link_libraries(test_browser_report PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME BrowserReportTest COMMAND test_browser_report)

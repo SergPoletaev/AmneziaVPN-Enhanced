@@ -39,6 +39,7 @@ Dialog {
         return qsTr("Unavailable")
     }
     QualityDiagnostics { id: qualityDiagnostics }
+    BrowserBenchmark { id: browserBenchmark }
     onOpened: { cancel(); clear() }
     onClosed: cancel()
     onVpnConnectedChanged: {
@@ -90,6 +91,12 @@ Dialog {
             text: qsTr("Connection quality")
             enabled: root.remaining === 0
             onClicked: { root.close(); qualityDiagnostics.open() }
+        }
+        ButtonType {
+            Layout.fillWidth: true
+            text: qsTr("Browser benchmark")
+            enabled: root.remaining === 0
+            onClicked: { root.close(); browserBenchmark.open() }
         }
         RowLayout {
             Layout.fillWidth: true
