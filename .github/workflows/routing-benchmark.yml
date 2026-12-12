@@ -1,0 +1,53 @@
+name: VoPreN Routing Benchmark validation
+on:
+  push:
+    branches: [main]
+    paths: [ci/routing-benchmark-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate PowerShell and isolated Chrome fixture
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in Get-ChildItem stage27 -Filter *.ps1){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+          $listener.Start()
+          $port=([Net.IPEndPoint]$listener.LocalEndpoint).Port
+          $listener.Stop()
+          $fixture=(Resolve-Path stage27/fixture).Path
+          $server=Start-Process python -ArgumentList @('-m','http.server',$port,'--bind','127.0.0.1') -WorkingDirectory $fixture -PassThru
+          try {
+            $ready=$false
+            for($i=0;$i -lt 30;$i++){
+              try{$null=Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/" -TimeoutSec 1;$ready=$true;break}catch{Start-Sleep -Milliseconds 250}
+            }
+            if(!$ready){throw 'Fixture server unavailable'}
+            & ./stage27/Benchmark.ps1 -SelfTest -FixtureUrl "http://127.0.0.1:$port/"
+          }finally{if(!$server.HasExited){Stop-Process -Id $server.Id -Force};$server.Dispose()}
+      - name: Package benchmark
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path benchmark-package | Out-Null
+          foreach($name in @('START-BENCHMARK.cmd','Benchmark.ps1','Benchmark-Core.ps1','README-RU.txt')){
+            Copy-Item -LiteralPath (Join-Path stage27 $name) -Destination benchmark-package
+          }
+          Get-ChildItem benchmark-package -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content benchmark-package/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VoPreN-Routing-Benchmark
+          path: benchmark-package/
+          if-no-files-found: error
+          retention-days: 7
