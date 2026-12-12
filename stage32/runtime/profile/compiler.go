@@ -1,0 +1,115 @@
+// Package profile compiles a restricted native VoPreN VLESS profile into an
+// experimental domain-routing configuration. It is NOT wired into the client.
+// Caller must establish adapter identity, DNS trust, TUN/WFP and rollback.
+package profile
+
+import (
+ "encoding/json"
+ "fmt"
+ "net"
+ "strings"
+)
+
+type Options struct {
+ Interface string
+ DirectDNS, VPNDNS string // literal IPv4, not system DNS/hostname
+ Direct, VPNOnly []string // canonical Xray full:/domain: rules
+}
+
+func obj(v any) map[string]any {m,_:=v.(map[string]any);return m}
+func arr(v any) []any {a,_:=v.([]any);return a}
+func str(v any) string {s,_:=v.(string);return s}
+func only(m map[string]any, keys ...string) bool {
+ for k:=range m {ok:=false;for _,want:=range keys{if k==want{ok=true;break}};if !ok{return false}}
+ return m!=nil
+}
+func ipv4(s string)bool{ip:=net.ParseIP(s);return ip!=nil&&ip.To4()!=nil&&!strings.Contains(s,":")&&!ip.IsUnspecified()&&!ip.IsMulticast()}
+func domainRules(a []string)error{
+ if len(a)>50000{return fmt.Errorf("rule limit")}
+ for _,r:=range a{
+  mode,h,ok:=strings.Cut(r,":")
+  if !ok||(mode!="full"&&mode!="domain")||len(h)>253||h!=strings.ToLower(h){return fmt.Errorf("invalid rule")}
+  labels:=strings.Split(h,".")
+  if len(labels)==1&&(mode!="domain"||h!="ru"&&h!="su"&&h!="xn--p1ai"){return fmt.Errorf("invalid zone")}
+  for _,l:=range labels{
+   if len(l)<1||len(l)>63||l[0]=='-'||l[len(l)-1]=='-'{return fmt.Errorf("invalid label")}
+   for _,c:=range l{if !(c>='a'&&c<='z'||c>='0'&&c<='9'||c=='-'){return fmt.Errorf("invalid label")}}
+  }
+  if net.ParseIP(h)!=nil||!strings.ContainsAny(labels[len(labels)-1],"abcdefghijklmnopqrstuvwxyz"){return fmt.Errorf("not a domain")}
+  switch labels[len(labels)-1]{case "local","localhost","lan","internal","home","test","invalid","onion","corp":return fmt.Errorf("reserved domain")}
+ }
+ return nil
+}
+func rule(in,tag string)map[string]any{return map[string]any{"type":"field","inboundTag":[]string{in},"outboundTag":tag}}
+func block(tag string)map[string]any{return map[string]any{"tag":tag,"protocol":"blackhole"}}
+func socket(name string)map[string]any{return map[string]any{"interface":name,"tcpFastOpen":false}}
+func buildFreedom(tag,iface string,settings map[string]any)map[string]any{
+ return map[string]any{"tag":tag,"protocol":"freedom","settings":settings,"streamSettings":map[string]any{"sockopt":socket(iface)}}
+}
+
+// Compile preserves the single native VLESS outbound, including its stream
+// security settings. No mutation of the input, and no best-effort merge of
+// arbitrary imported routing, chains, DNS or other inbound/outbound features.
+func Compile(native []byte,opt Options)([]byte,error){
+ if len(native)>2*1024*1024{return nil,fmt.Errorf("profile too large")}
+ if opt.Interface==""||len(opt.Interface)>256||strings.TrimSpace(opt.Interface)!=opt.Interface||strings.ContainsAny(opt.Interface,"\r\n\x00")||!ipv4(opt.DirectDNS)||!ipv4(opt.VPNDNS)||opt.DirectDNS==opt.VPNDNS{return nil,fmt.Errorf("invalid adapter or DNS")}
+ if e:=domainRules(opt.Direct);e!=nil{return nil,e};if e:=domainRules(opt.VPNOnly);e!=nil{return nil,e}
+ var n map[string]any
+ if e:=json.Unmarshal(native,&n);e!=nil{return nil,e}
+ if !only(n,"log","inbounds","outbounds"){return nil,fmt.Errorf("unsupported native profile fields")}
+ ins,outs:=arr(n["inbounds"]),arr(n["outbounds"])
+ if len(ins)!=1||len(outs)!=1{return nil,fmt.Errorf("only single SOCKS and VLESS supported")}
+ in,vpn:=obj(ins[0]),obj(outs[0])
+ if !only(in,"listen","port","protocol","settings","tag")||str(in["protocol"])!="socks"||str(in["listen"])!="127.0.0.1"{return nil,fmt.Errorf("unsupported SOCKS inbound")}
+ port,ok:=in["port"].(float64);if !ok||port<1||port>65535||port!=float64(int(port)){return nil,fmt.Errorf("invalid SOCKS port")}
+ settings:=obj(in["settings"])
+ if !only(settings,"udp","auth","accounts","ip")||settings["udp"]!=true||str(settings["auth"])!="password"||len(arr(settings["accounts"]))!=1{return nil,fmt.Errorf("authenticated UDP SOCKS required")}
+ account:=obj(arr(settings["accounts"])[0]);if !only(account,"user","pass")||str(account["user"])==""||str(account["pass"])==""{return nil,fmt.Errorf("missing SOCKS credentials")}
+ if ip:=str(settings["ip"]);ip!=""&&ip!="127.0.0.1"{return nil,fmt.Errorf("unsafe SOCKS UDP IP")}
+ if !only(vpn,"protocol","settings","streamSettings","tag")||str(vpn["protocol"])!="vless"{return nil,fmt.Errorf("unsupported outbound")}
+ vs:=obj(vpn["settings"]);if !only(vs,"vnext")||len(arr(vs["vnext"]))!=1{return nil,fmt.Errorf("unsupported VLESS chain")}
+ server:=obj(arr(vs["vnext"])[0]);if !only(server,"address","port","users")||str(server["address"])==""||len(arr(server["users"]))!=1{return nil,fmt.Errorf("unsupported VLESS server")}
+ // Require pre-resolved endpoint in this prototype: no recursive bootstrap
+ // DNS or fallback to system resolver. Hostname-based profiles are rejected.
+ if !ipv4(str(server["address"])){return nil,fmt.Errorf("VLESS endpoint requires resolved IPv4")}
+ stream:=obj(vpn["streamSettings"])
+ if stream==nil{ return nil,fmt.Errorf("missing stream settings") }
+ if _,ok:=stream["sockopt"];ok{return nil,fmt.Errorf("custom socket settings unsupported")}
+ security:=str(stream["security"])
+ if security!="tls"&&security!="reality"{return nil,fmt.Errorf("TLS or REALITY required")}
+ stream["sockopt"]=socket(opt.Interface)
+ vpn["tag"]="vopren-vpn"
+ in["tag"]="vopren-tun-socks"
+ in["sniffing"]=map[string]any{"enabled":true,"metadataOnly":true,"destOverride":[]string{"fakedns"},"routeOnly":true}
+ all:=[]string{"regexp:^.+$"}
+ dnsEntry:=func(ip,tag string,domains []string)map[string]any{return map[string]any{"address":"tcp://"+ip+":53","tag":tag,"domains":domains,"skipFallback":true,"finalQuery":true,"timeoutMs":3000}}
+ dnsServers:=[]any{map[string]any{"address":"fakedns","domains":all,"skipFallback":true}}
+ directDNSRule:=rule("vopren-dns-direct","vopren-direct-dns-out");directDNSRule["ip"]=[]string{opt.DirectDNS+"/32"};directDNSRule["port"]="53";directDNSRule["network"]="tcp"
+ vpnDNSRule:=rule("vopren-dns-vpn","vopren-vpn");vpnDNSRule["ip"]=[]string{opt.VPNDNS+"/32"};vpnDNSRule["port"]="53";vpnDNSRule["network"]="tcp"
+ dnsHijack:=rule("vopren-tun-socks","vopren-dns-handler");dnsHijack["port"]="53";dnsHijack["network"]="tcp,udp"
+ rules:=[]map[string]any{directDNSRule,vpnDNSRule,dnsHijack}
+ for _,group:=range []struct{domains []string;tag,ip,dnsTag string}{{opt.VPNOnly,"vopren-vpn",opt.VPNDNS,"vopren-dns-vpn"},{opt.Direct,"vopren-direct",opt.DirectDNS,"vopren-dns-direct"}}{
+  for i:=0;i<len(group.domains);i+=512{
+   end:=i+512;if end>len(group.domains){end=len(group.domains)}
+   domains:=group.domains[i:end]
+   r:=rule("vopren-tun-socks",group.tag);r["domain"]=domains;rules=append(rules,r)
+   dnsServers=append(dnsServers,dnsEntry(group.ip,group.dnsTag,domains))
+  }
+ }
+ dnsServers=append(dnsServers,dnsEntry(opt.VPNDNS,"vopren-dns-vpn",all))
+ unknownFake:=rule("vopren-tun-socks","vopren-block");unknownFake["ip"]=[]string{"198.18.0.0/15"}
+ fallback:=rule("vopren-tun-socks","vopren-vpn");fallback["network"]="tcp,udp"
+ rules=append(rules,unknownFake,fallback)
+ // Direct traffic must resolve using the selected DNS, never OS fallback.
+ // Block local, private, synthetic and other non-public ranges here;
+ // explicit LAN handling belongs to the outer Windows routing layer.
+ deny:=[]string{"0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/3","::/0"}
+ direct:=buildFreedom("vopren-direct",opt.Interface,map[string]any{"targetStrategy":"ForceIPv4","finalRules":[]any{map[string]any{"action":"block","ip":deny,"blockDelay":"0"}}})
+ dnsOut:=buildFreedom("vopren-direct-dns-out",opt.Interface,map[string]any{"finalRules":[]any{map[string]any{"action":"allow","ip":[]string{opt.DirectDNS+"/32"},"port":"53","network":"tcp"},map[string]any{"action":"block","blockDelay":"0"}}})
+ cfg:=map[string]any{"log":map[string]any{"loglevel":"warning"},
+ "fakedns":map[string]any{"ipPool":"198.18.0.0/15","poolSize":65535},
+ "dns":map[string]any{"servers":dnsServers,"queryStrategy":"UseIPv4","disableFallbackIfMatch":true,"disableCache":true,"enableParallelQuery":false},
+ "inbounds":[]any{in},"outbounds":[]any{block("vopren-block"),vpn,direct,dnsOut,map[string]any{"tag":"vopren-dns-handler","protocol":"dns","settings":map[string]any{"rules":[]any{map[string]any{"action":"hijack","qType":"1,28"},map[string]any{"action":"return","rCode":0}}}}},
+ "routing":map[string]any{"domainStrategy":"AsIs","rules":rules}}
+ return json.Marshal(cfg)
+}

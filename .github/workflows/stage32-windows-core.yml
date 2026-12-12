@@ -41,6 +41,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ../generate-runtime-fixture.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Select existing active IPv4 default-route adapter (read only)
+        run: |
+          $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1
+          if (!$route) { throw 'No IPv4 default route' }
+          $ip = Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
+          if (!$ip) { throw 'No preferred adapter IPv4' }
+          "VOPREN_TEST_IFINDEX=$($route.InterfaceIndex)" >> $env:GITHUB_ENV
+          "VOPREN_TEST_IFIP=$($ip.IPAddress)" >> $env:GITHUB_ENV
       - name: Verify actual Windows TCP UDP DNS and persistent mapping
         env:
           VOPREN_BINDING_EXPECT: patched
@@ -48,5 +56,5 @@ jobs:
           VOPREN_RUN_STABLE_WIRE_GATE: '1'
           VOPREN_RUN_VLESS_GATE: '1'
         run: |
-          go test -mod=mod -v -count=1 -timeout=180s -run '^(TestWindowsExplicitInterfaceFailure|TestExperimentalStableMapping|TestStableWireDNS|TestPinnedCoreDNSSeparation|TestPinnedCoreRouting|TestVLESSMappedSplit)$' .
+          go test -mod=mod -v -count=1 -timeout=180s -run '^(TestWindowsExplicitInterfaceFailure|TestExperimentalStableMapping|TestStableWireDNS|TestPinnedCoreDNSSeparation|TestPinnedCoreRouting|TestVLESSMappedSplit|TestWindowsSelectedAdapter|TestNativeProfileCompiler)$' .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
