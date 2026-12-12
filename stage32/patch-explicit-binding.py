@@ -1,6 +1,7 @@
 """Experimental patch for a disposable copy of pinned Xray, not the installed client."""
 from pathlib import Path
 import sys
+import stat
 
 p = Path(sys.argv[1]) / "transport/internet/system_dialer.go"
 s = p.read_text(encoding="utf-8")
@@ -34,5 +35,8 @@ for target, log in [("destAddr.String()", "LogInfo"), ("address", "LogInfoInner"
     if s.count(old) != 1:
         raise SystemExit(f"Unexpected pinned source anchor: {target}")
     s = s.replace(old, new)
+# Go module-cache copies preserve read-only attributes on Windows.
+# Only unlock the target in the disposable copy, after both anchors validate.
+p.chmod(p.stat().st_mode | stat.S_IWRITE)
 p.write_text(s, encoding="utf-8")
 print("Patched TCP and UDP explicit-interface error propagation")
