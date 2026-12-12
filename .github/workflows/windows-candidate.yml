@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage28/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py diagnostics/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify RC8 public production profile
         if: steps.mode.outputs.package == 'true'
@@ -108,11 +108,12 @@ jobs:
           python3 stage22/integrate.py candidate
           python3 stage24/integrate.py candidate
           python3 stage26/integrate.py candidate
-          python3 stage28/integrate.py candidate
-          cmake -S stage28 -B vless-snapshot-build -DCMAKE_BUILD_TYPE=Release
-          cmake --build vless-snapshot-build --parallel 2
-          ctest --test-dir vless-snapshot-build --output-on-failure --no-tests=error
-          python3 stage24/inventory.py candidate > rc11-inventory.txt
+          python3 stage31/integrate.py candidate
+          python3 diagnostics/integrate.py candidate
+          test ! -e candidate/client/core/utils/vlessDirectSnapshot.h
+          node stage31/browser/test.mjs
+          node --check stage31/browser/popup.mjs
+          python3 stage24/inventory.py candidate > rc12-inventory.txt
           python3 stage26/inventory.py candidate > brand-full-tree.json
   compile:
     needs: audit
@@ -192,8 +193,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python stage26/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python stage28/integrate.py candidate
+          python stage31/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python diagnostics/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path candidate/client/core/utils/vlessDirectSnapshot.h) { throw 'Stage28 must not be included in RC12' }
       - name: Print source integration report
         shell: pwsh
         run: Get-Content integration-report/integration.json
@@ -216,6 +220,34 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: Verify all diagnostics and new dialogs before full compilation
+        if: needs.audit.outputs.package == 'true'
+        shell: pwsh
+        run: |
+          $env:QT_QUICK_CONTROLS_STYLE='Basic'
+          cmake -S diagnostics -B diagnostics-build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build diagnostics-build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir diagnostics-build -C Release --no-tests=error --output-on-failure
+          $code=$LASTEXITCODE
+          foreach($n in @('EgressProbeTest','QualityProbeTest','BrowserReportTest','DiagnosticsQmlTest')){
+            $path="diagnostics-build/$n.txt"
+            if(Test-Path -LiteralPath $path){Get-Content -LiteralPath $path|Out-Host}
+            else {throw "Missing $n report"}
+          }
+          if($code -ne 0){exit $code}
+          & ./installer/diagnostics/Maintenance-Observer.ps1 -SelfTest
+      - uses: actions/upload-artifact@v7
+        if: always() && needs.audit.outputs.package == 'true'
+        with:
+          name: RC12-native-diagnostic-test-evidence
+          path: |
+            diagnostics-build/*Test.txt
+            diagnostics-build/*Test.xml
+            diagnostics-build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 7
       - name: Install Conan
         run: python -m pip install "conan==2.28.0"
       - name: Identify toolchain for Conan cache
@@ -369,8 +401,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'VoPreN_1.0.0-rc11_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC11 - TEST VM ONLY"
+          $name = 'VoPreN_1.0.0-rc12_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC12 - TEST VM ONLY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -388,15 +420,17 @@ jobs:
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
           python -c "import subprocess, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','diff','--binary','c71e65d9cd04cbfcd58de4f3df22d63808996c63','HEAD']))" "$out/source-changes.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item ../stage29/README.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../docs/rc12-candidate.md "$out/READ-ME-FIRST.md"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
+          Copy-Item ../stage31/browser "$out/browser-companion" -Recurse
+          Copy-Item ../installer/diagnostics "$out/maintenance-observer" -Recurse
           Copy-Item ../stage16/production-public-profile.json "$out/production-public-profile.json"
       - name: Upload only the test installer and evidence
         id: package_artifact
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: VoPreN-1.0.0-rc11-Windows-x64-VM-ONLY
+          name: VoPreN-1.0.0-rc12-Windows-x64-VM-ONLY
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -452,21 +486,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download exact RC11 artifact from this run
+      - name: Download exact RC12 artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: VoPreN-1.0.0-rc11-Windows-x64-VM-ONLY
+          name: VoPreN-1.0.0-rc12-Windows-x64-VM-ONLY
           path: candidate-package
       - name: Check installer lifecycle on independent clean runner
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc11 -Extended -LiveRoutes
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc12 -Extended -LiveRoutes
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC11-installer-smoke-evidence
+          name: RC12-installer-smoke-evidence
           path: smoke-evidence/
           if-no-files-found: warn
           retention-days: 7

@@ -10,7 +10,8 @@ Dialog {
     objectName: "egressDiagnostics"
     title: qsTr("Connection diagnostics")
     modal: true
-    anchors.centerIn: Overlay.overlay
+    parent: Overlay.overlay
+    anchors.centerIn: parent
     width: Math.min(Overlay.overlay ? Overlay.overlay.width - 24 : 380, 440)
     standardButtons: Dialog.Close
     property int requestId: 0

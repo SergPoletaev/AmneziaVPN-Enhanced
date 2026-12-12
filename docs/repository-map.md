@@ -35,3 +35,5 @@
 - [stage25](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage25)
 
 Также убраны 13 старых workflows и соответствующие запросы запуска. Сохранённые workflows, их файлы запросов и зависимости не менялись. Архивация не пересобирает программу, не изменяет сетевое ядро, настройки пользователя или существующие артефакты; сроки хранения артефактов определяет GitHub. Дальнейшее объединение активных Stage в функциональные каталоги — отдельный рефакторинг после проверки RC12.
+
+RC12: main Windows workflow switched to Stage31 + diagnostics/integrate.py (Stage28 excluded). Existing source audit workflows remain historical/research. New diagnostics and installer/diagnostics folders are active. RC12 migration rehearsal remains separate, after exact installer artifact exists.

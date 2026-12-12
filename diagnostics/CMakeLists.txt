@@ -18,3 +18,12 @@ add_test(NAME QualityProbeTest COMMAND test_quality -o "${CMAKE_CURRENT_BINARY_D
 add_executable(test_browser_report testBrowserReport.cpp)
 target_link_libraries(test_browser_report PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME BrowserReportTest COMMAND test_browser_report -o "${CMAKE_CURRENT_BINARY_DIR}/BrowserReportTest.txt,txt" -o "${CMAKE_CURRENT_BINARY_DIR}/BrowserReportTest.xml,xml")
+
+add_executable(test_diagnostics_qml testDiagnosticsQml.cpp)
+target_link_libraries(test_diagnostics_qml PRIVATE Qt6::Quick Qt6::Test)
+target_compile_definitions(test_diagnostics_qml PRIVATE VOPREN_QML_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../candidate/client/ui/qml")
+qt_add_resources(test_diagnostics_qml diagnostics_icons
+    PREFIX "/images" BASE ../candidate/client/images
+    FILES ../candidate/client/images/controls/x-circle.svg)
+add_test(NAME DiagnosticsQmlTest COMMAND test_diagnostics_qml -o "${CMAKE_CURRENT_BINARY_DIR}/DiagnosticsQmlTest.txt,txt" -o "${CMAKE_CURRENT_BINARY_DIR}/DiagnosticsQmlTest.xml,xml")
+set_tests_properties(DiagnosticsQmlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_CONTROLS_STYLE=Basic")

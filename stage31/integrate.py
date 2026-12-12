@@ -18,6 +18,8 @@ def main(root):
         s=read(p)
         if s.count(x)!=1: raise RuntimeError(f"Anchor mismatch {p}: {x[:90]}")
         changes[p]=s.replace(x,y)
+    rep(P+"PageSettingsAbout.qml","VoPreN 1.0.0 RC11","VoPreN 1.0.0 RC12")
+    rep("deploy/installer/qif/controlscript.js","RC11 - TEST VM ONLY","RC12 - TEST VM ONLY")
     p=P+"PageSettingsApiServerInfo.qml"
     rep(p,"                description: root.serviceDescription",'''                description: qsTr("VoPreN is an independent VPN client. The external subscription provider supplies and manages the subscription and servers. VoPreN does not sell or renew subscriptions.")
                     + (root.serviceDescription ? "\\n\\n" + qsTr("Provider description:") + " " + root.serviceDescription : "")''')
