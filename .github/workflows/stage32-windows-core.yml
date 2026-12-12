@@ -46,6 +46,7 @@ jobs:
           VOPREN_BINDING_EXPECT: patched
           VOPREN_RUN_STABLE_GATE: '1'
           VOPREN_RUN_STABLE_WIRE_GATE: '1'
+          VOPREN_RUN_VLESS_GATE: '1'
         run: |
-          go test -mod=mod -v -count=1 -timeout=180s -run '^(TestWindowsExplicitInterfaceFailure|TestExperimentalStableMapping|TestStableWireDNS|TestPinnedCoreDNSSeparation|TestPinnedCoreRouting)$' .
+          go test -mod=mod -v -count=1 -timeout=180s -run '^(TestWindowsExplicitInterfaceFailure|TestExperimentalStableMapping|TestStableWireDNS|TestPinnedCoreDNSSeparation|TestPinnedCoreRouting|TestVLESSMappedSplit)$' .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,0 +1,5 @@
+# Stage 33: local actual VLESS split transport gate
+
+Combined Windows core gate 49014728617 passed 50 subtests. New test uses that patched core, two independent actual Xray instances, VLESS on loopback (fixture UUID, no transport encryption), two distinct HTTP endpoints and tagged internal TCP DNS transport. Direct DNS is routed via freedom; VPN DNS via actual VLESS; no tcp+local bypass for either. Direct website socket uses ForceIPv4; VLESS carries VPN domain to the server. Server-side fixture routes only DNS and test web port to loopback targets. All traffic stays local.
+
+Ten subtests cover direct mapped domains, forced VPN overrides and misleading Host, tagged VPN DNS, direct DNS failure, and shutdown of the VLESS server while direct web continues and VPN DNS/web must fail. VPN web server redirect intentionally does not test provider-side domain resolution, TLS/REALITY or production credentials. No host/TUN/WFP, no installed app config. This is an integration transport fixture, not an RC13 profile. Next gate: physical route selection, firewall and DNS capture with isolated Windows adapters; preserve RC12.
