@@ -10,3 +10,7 @@ add_test(NAME EgressProbeTest COMMAND test_egress)
 # Compile the actual patched controller, not a substitute.
 add_library(system_controller_compile OBJECT ../candidate/client/ui/controllers/systemController.cpp ../candidate/client/ui/controllers/systemController.h)
 target_link_libraries(system_controller_compile PRIVATE Qt6::Core Qt6::Network Qt6::Quick Qt6::Concurrent)
+
+add_executable(test_quality testQuality.cpp)
+target_link_libraries(test_quality PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME QualityProbeTest COMMAND test_quality)

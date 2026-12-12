@@ -20,6 +20,8 @@ Dialog {
     property string ipv6: "—"
     property bool vpnConnected: ConnectionController.isConnected
     property bool invalidated: false
+    property bool connecting: ConnectionController.isConnectionInProgress
+    onConnectingChanged: { if(requestId!==0) { cancel(); clear(); invalidated=true } }
     function cancel() {
         if (remaining > 0) SystemController.cancelEgressProbe()
         requestId = 0
@@ -36,6 +38,7 @@ Dialog {
         if (status === "redirect_refused") return qsTr("Redirect refused")
         return qsTr("Unavailable")
     }
+    QualityDiagnostics { id: qualityDiagnostics }
     onOpened: { cancel(); clear() }
     onClosed: cancel()
     onVpnConnectedChanged: {
@@ -81,6 +84,12 @@ Dialog {
         SmallTextType {
             Layout.fillWidth: true
             text: root.invalidated ? qsTr("Connection state changed. Run the test again.") : qsTr("Time is HTTPS response time, not ping. An unavailable IPv6 result alone does not prove leak protection.")
+        }
+        ButtonType {
+            Layout.fillWidth: true
+            text: qsTr("Connection quality")
+            enabled: root.remaining === 0
+            onClicked: { root.close(); qualityDiagnostics.open() }
         }
         RowLayout {
             Layout.fillWidth: true

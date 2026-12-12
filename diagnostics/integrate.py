@@ -11,12 +11,12 @@ def main(root):
         if s.count(x)!=1:raise RuntimeError(f"Anchor mismatch: {p}: {x[:90]}")
         c[p]=s.replace(x,y)
     p="client/ui/controllers/systemController.h"
-    rep(p,"#include <QObject>","#include <QObject>\n#include <QPointer>\n#include <QNetworkAccessManager>")
-    rep(p,"    bool isAuthenticated();","    int startEgressProbe();\n    void cancelEgressProbe();\n    bool isAuthenticated();")
-    rep(p,"signals:\n","signals:\n    void egressProbeResult(int requestId, QString endpoint, QString address, QString status, int elapsedMs);\n")
+    rep(p,"#include <QObject>","#include <QObject>\n#include <QPointer>\n#include <QNetworkAccessManager>\n#include <QVariantMap>")
+    rep(p,"    bool isAuthenticated();","    int startEgressProbe();\n    int startQualityProbe();\n    void cancelEgressProbe();\n    bool isAuthenticated();")
+    rep(p,"signals:\n","signals:\n    void egressProbeResult(int requestId, QString endpoint, QString address, QString status, int elapsedMs);\n    void qualityProbeResult(int requestId, QVariantMap values);\n")
     rep(p,"    QObject *m_qmlRoot;","    QObject *m_qmlRoot;\n    QPointer<QNetworkAccessManager> m_egressManager;\n    int m_egressGeneration = 0;")
     p="client/ui/controllers/systemController.cpp"
-    rep(p,'#include "systemController.h"','#include "systemController.h"\n#include "egressProbe.h"')
+    rep(p,'#include "systemController.h"','#include "systemController.h"\n#include "egressProbe.h"\n#include "qualityProbe.h"')
     rep(p,"bool SystemController::isAuthenticated()",'''void SystemController::cancelEgressProbe()
 {
     m_egressGeneration = m_egressGeneration % 2147483646 + 1;
@@ -52,11 +52,30 @@ int SystemController::startEgressProbe()
     return id;
 }
 
+int SystemController::startQualityProbe()
+{
+    cancelEgressProbe();
+    const int id=m_egressGeneration;
+    auto *manager=new QNetworkAccessManager(this);
+    m_egressManager=manager;
+    auto *probe=new vopren::QualityProbe(manager,QUrl("https://speed.cloudflare.com"),8*1024*1024,4*1024*1024,
+        [this,manager,id](QVariantMap values) {
+            if(id!=m_egressGeneration)return;
+            const bool finished=values.value("state").toString()!="running";
+            emit qualityProbeResult(id,values);
+            if(finished&&m_egressManager==manager){m_egressManager.clear();manager->deleteLater();}
+        });
+    probe->start();
+    return id;
+}
+
 bool SystemController::isAuthenticated()''')
     c["client/ui/controllers/egressProbe.h"]=(HERE/"egressProbe.h").read_text()
+    c["client/ui/controllers/qualityProbe.h"]=(HERE/"qualityProbe.h").read_text()
     q="client/ui/qml/"
+    c[q+"Components/QualityDiagnostics.qml"]=(HERE/"QualityDiagnostics.qml").read_text()
     c[q+"Components/EgressDiagnostics.qml"]=(HERE/"EgressDiagnostics.qml").read_text()
-    rep(q+"qml.qrc","        <file>Components/HomeServerSummary.qml</file>","        <file>Components/HomeServerSummary.qml</file>\n        <file>Components/EgressDiagnostics.qml</file>")
+    rep(q+"qml.qrc","        <file>Components/HomeServerSummary.qml</file>","        <file>Components/HomeServerSummary.qml</file>\n        <file>Components/EgressDiagnostics.qml</file>\n        <file>Components/QualityDiagnostics.qml</file>")
     p=q+"Pages2/PageSettingsApiAvailableCountries.qml"
     rep(p,"        navigationButtons: [\n","""        navigationButtons: [
             IconButtonType {
@@ -87,6 +106,8 @@ bool SystemController::isAuthenticated()''')
     ts="client/translations/amneziavpn_ru_RU.ts"
     tree=ET.fromstring(read(ts))
     vals={"EgressDiagnostics":{"Connection diagnostics":"Диагностика соединения","ms":"мс","Timed out":"Тайм-аут","Invalid response":"Некорректный ответ","Redirect refused":"Переадресация отклонена","Unavailable":"Недоступно","Client reports VPN connected":"VPN подключён по данным клиента","Client reports VPN disconnected":"VPN отключён по данным клиента","The test sends three HTTPS requests to IPify and Amazon AWS. They see the source IP. Results follow current routing and may differ with split tunneling. No IP is saved or uploaded by VoPreN.":"Три HTTPS-запроса к IPify и Amazon AWS. Эти сервисы видят исходный IP. Результаты зависят от действующих маршрутов и могут различаться при раздельном туннелировании. VoPreN не сохраняет и не отправляет результаты.","Connection state changed. Run the test again.":"Состояние подключения изменилось. Повторите проверку.","Time is HTTPS response time, not ping. An unavailable IPv6 result alone does not prove leak protection.":"Время ответа HTTPS, не пинг. Недоступность IPv6 сама по себе не доказывает защиту от утечек.","Testing…":"Проверка…","Check external IP":"Проверить внешний IP","Cancel test":"Остановить проверку"},"PageSettingsApiAvailableCountries":{"Check external IP":"Проверить внешний IP"},"PageSettings":{"Connection diagnostics":"Диагностика соединения"}}
+    vals["EgressDiagnostics"]["Connection quality"]="Качество соединения"
+    vals["QualityDiagnostics"]={"Connection quality":"Качество соединения","Connection changed. Repeat the test.":"Соединение изменилось. Повторите тест.","Provider refused the test. Use the public browser test.":"Сервис отклонил тест. Используйте проверку в браузере.","Test endpoint unavailable.":"Сервис тестирования недоступен.","Partial result. Some requests failed.":"Частичный результат. Некоторые запросы не выполнены.","Test completed.":"Проверка завершена.","Cloudflare HTTPS test: up to 12 MiB of test payload. The service sees your source IP. Results measure current routing to Cloudflare, not guaranteed VPN capacity.":"HTTPS-тест Cloudflare: до 12 МиБ тестовых данных. Сервис видит исходный IP. Результат характеризует текущий маршрут к Cloudflare, а не максимальную скорость VPN.","Download":"Загрузка","Upload":"Отдача","HTTPS latency":"Задержка HTTPS","Latency variation":"Разброс задержки","Mbps":"Мбит/с","ms":"мс","Requests: %1 / 8; failed: %2":"Запросы: %1 / 8; ошибок: %2","Testing…":"Проверка…","Start quality test":"Проверить скорость","Cancel test":"Остановить","Test cancelled.":"Проверка остановлена.","Open full browser test":"Полный тест в браузере"}
     for ctx,items in vals.items():
         node=next((x for x in tree.findall("context") if x.findtext("name")==ctx),None)
         if node is None:node=ET.SubElement(tree,"context");ET.SubElement(node,"name").text=ctx
