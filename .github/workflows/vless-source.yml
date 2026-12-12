@@ -1,0 +1,89 @@
+name: VoPreN VLESS direct-routing source audit
+on:
+  push:
+    branches: [main]
+    paths: [ci/vless-source-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vopren-vless-source
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    outputs:
+      domain: ${{ steps.mode.outputs.domain }}
+      package: ${{ steps.mode.outputs.package }}
+      bulk: ${{ steps.mode.outputs.bulk }}
+      compile: ${{ steps.mode.outputs.compile }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select candidate variant
+        id: mode
+        run: |
+          for key in domain package bulk compile; do echo "$key=true" >> "$GITHUB_OUTPUT"; done
+      - name: Check script and manifest
+        run: |
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage28/integrate.py
+          python3 -m json.tool manifest.json > /dev/null
+      - name: Verify RC8 public production profile
+        if: steps.mode.outputs.package == 'true'
+        run: python3 stage16/verify_profile.py
+      - name: Verify pinned source integration
+        run: |
+          python3 prepare.py --dest candidate --report integration-report
+          cat integration-report/integration.json
+      - name: Integrate domain engine (experimental)
+        if: steps.mode.outputs.domain == 'true'
+        run: python3 stage2/integrate.py candidate integration-report
+      - name: Integrate bulk list optimization
+        if: steps.mode.outputs.bulk == 'true'
+        run: python3 stage4/integrate.py candidate
+      - name: Integrate Russian database manager
+        if: steps.mode.outputs.domain == 'true' && steps.mode.outputs.bulk == 'true'
+        run: python3 stage5/integrate.py candidate
+      - name: Integrate managed database ownership
+        if: steps.mode.outputs.domain == 'true' && steps.mode.outputs.bulk == 'true'
+        run: python3 stage6/integrate.py candidate
+      - name: Install Qt for isolated bulk tests
+        if: steps.mode.outputs.bulk == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qt6-base-dev
+      - name: Compile and run isolated bulk tests
+        if: steps.mode.outputs.bulk == 'true'
+        run: |
+          cmake -S candidate/client/tests/enhancedBulk -B bulk-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build bulk-build --parallel 2
+          ctest --test-dir bulk-build --output-on-failure --no-tests=error
+      - name: Integrate Windows service lifecycle correction
+        if: steps.mode.outputs.compile == 'true'
+        run: python3 stage8/integrate.py candidate
+      - name: Verify test installer guard
+        if: steps.mode.outputs.package == 'true'
+        run: |
+          python3 stage3/prepare_package.py candidate
+          python3 stage9/harden_installer.py candidate
+          node stage9/test-guard.cjs candidate
+          python3 stage12/integrate.py candidate
+          python3 stage14/integrate.py candidate
+          python3 stage19/integrate_palette.py candidate
+          python3 stage21/integrate_brand.py candidate
+          python3 stage22/integrate.py candidate
+          python3 stage24/integrate.py candidate
+          python3 stage26/integrate.py candidate
+          python3 stage28/integrate.py candidate
+          cmake -S stage28 -B vless-snapshot-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build vless-snapshot-build --parallel 2
+          ctest --test-dir vless-snapshot-build --output-on-failure --no-tests=error
+          python3 stage24/inventory.py candidate > rc10-inventory.txt
+          python3 stage26/inventory.py candidate > brand-full-tree.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VoPreN-vless-source-inventory
+          path: |
+            rc10-inventory.txt
+            brand-full-tree.json
+          retention-days: 7
