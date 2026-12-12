@@ -8,6 +8,7 @@ param(
     [switch]$CleanOnly,
     [switch]$Extended,
     [switch]$LiveRoutes,
+    [switch]$NativeTunProbe,
     [string]$MigrationMarkerToken = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -335,6 +336,31 @@ try {
         }
         Save-Report
     }
+    if ($NativeTunProbe) {
+        $report.native_tun_probe_passed = $false
+        try {
+            if ($CandidateVersion -ne 'rc13' -or !$report.service_restart) { throw 'Native TUN probe requires exact RC13' }
+            $dll = Get-Item -LiteralPath (Join-Path $target 'amnezia_xray.dll')
+            $wintun = Get-Item -LiteralPath (Join-Path $target 'wintun.dll')
+            $probeScript = (Resolve-Path (Join-Path $PSScriptRoot '../stage33/test-installed-native-tun.py')).Path
+            $python = (Get-Command python.exe -ErrorAction Stop).Source
+            $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1
+            if (!$route) { throw 'No runner IPv4 route' }
+            $source = Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
+            if (!$source) { throw 'No runner IPv4 source' }
+            $env:VOPREN_TEST_IFINDEX = "$($route.InterfaceIndex)"
+            $env:VOPREN_TEST_IFIP = $source.IPAddress
+            $store = Join-Path $evidence 'native-tun-store'
+            New-Item -ItemType Directory -Path $store | Out-Null
+            $code = Invoke-Bounded $python ('"' + $probeScript + '" "' + $dll.FullName + '" "' + $store + '"') 'native-tun-probe' 100
+            if ($code -ne 0) { throw "Native TUN packet test failed: $code" }
+            $report.native_tun_probe_passed = $true
+        } catch {
+            $report.native_tun_probe_error = $_.Exception.Message
+            Write-Warning $report.native_tun_probe_error
+        }
+        Save-Report
+    }
     $existing = @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue | Where-Object Path -eq $client)
     if ($existing.Count -eq 0) { $p = Start-Process -FilePath $client -WorkingDirectory $target -PassThru }
     else { $p = $existing[0] }
@@ -408,6 +434,7 @@ try {
             $report.synthetic_settings_retained)
     }
     if ($LiveRoutes) { $report.passed = ($report.passed -and $report.live_routes_passed) }
+    if ($NativeTunProbe -and !$report.native_tun_probe_passed) { throw 'Native TUN packet gate failed' }
     if ($CleanOnly) {
         if (!$report.clean_lifecycle_passed) { throw 'Clean-only diagnostic failed; guard is not evaluated' }
         Write-Host 'Clean lifecycle diagnostic passed; full installer gate NOT passed.'

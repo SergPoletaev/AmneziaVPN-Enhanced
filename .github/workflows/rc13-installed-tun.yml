@@ -1,0 +1,39 @@
+name: RC13 installed native TUN packet gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc13-installed-tun-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-packet-path:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49034458426
+          name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
+          path: candidate-package
+      - name: Exercise installed binary in disposable runner
+        shell: pwsh
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'packet-evidence') -ExpectedRun 49034458426 -ExpectedCommit 71bd629f1f3ea395e6b5902337596d9111248b73 -ExpectedArtifact 16642794869 -CandidateVersion rc13 -Extended -NativeTunProbe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC13-installed-native-packet-evidence
+          path: |
+            packet-evidence/smoke-report.json
+            packet-evidence/native-tun-probe.*.txt
+            packet-evidence/sc-final.txt
+          if-no-files-found: warn
+          retention-days: 7
