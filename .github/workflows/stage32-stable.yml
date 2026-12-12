@@ -1,0 +1,41 @@
+name: VoPreN stable FakeDNS lifecycle gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/stage32-stable-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vopren-stage32-stable
+  cancel-in-progress: false
+jobs:
+  stable-fakedns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: stage32/runtime/go.sum
+      - name: Prepare disposable pinned core
+        working-directory: stage32/runtime
+        run: |
+          set -euo pipefail
+          src="$(go mod download -json github.com/amnezia-vpn/amnezia-xray-core@v1.260728.0 | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["Version"]=="v1.260728.0"; print(d["Dir"])')"
+          dest="$RUNNER_TEMP/vopren-stable-core"
+          cp -R "$src" "$dest"
+          chmod u+w "$dest/app/dns/fakedns"
+          python3 ../patch-stable-fakedns.py "$dest"
+          go mod edit "-replace=github.com/xtls/xray-core=$dest"
+      - name: Run lifecycle and existing real-core regression tests
+        working-directory: stage32/runtime
+        env:
+          VOPREN_RUN_STABLE_GATE: '1'
+          VOPREN_RUN_MAPPED_GATE: '1'
+        run: |
+          node ../generate-runtime-fixture.mjs
+          go test -mod=mod -v -count=1 -timeout=120s .
