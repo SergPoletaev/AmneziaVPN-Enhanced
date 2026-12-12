@@ -1,0 +1,7 @@
+# VoPreN RC10 CI results
+
+Run 48900319986, commit 44b283d9e9d128dfb214af8a05fb9ab8966a5fef: audit, compile, smoke all passed. Installer artifact 16585385307 (113751345 bytes), EXE SHA256 46de5758158164821c7438b57969237df8612cd1af7b5ad46ad6459411e8643a, ZIP digest 1ec815a17675d0305c8cfe88ca7d4d30745528f2fb51cdb840487bc1888231d2. Runtime evidence artifact 16584992929.
+
+DomainRoutingTest 53 passed, 0 failed, 0 skipped, 292.34 s; 12 live loopback cases and TUN configuration explicitly passed. Previous silent 0.22s failure cause still unknown; no routing assertions changed. QML, ownership and route monitor suites passed. Synthetic backup 3 passed, subscription suite 20 passed. Real Windows IPC 1k add/delete 178/246 ms, 10k 1819/1585 ms, 50k 8707/7696 ms; counts and cleanup passed. No actual Premium tunnel or host traffic measured. Full localization, bulk-list operation behavior on real UI, correct direct routing and complete identity migration remain unverified. No stable release approval.
+
+Stage25: exact RC9 -> RC10 -> RC9 migration rehearsal and offline helper, no new compilation; pending CI. Helper includes both standard directory names, pinned hashes, no destructive automation, user-confirmed installer launches, report and manual testing checklist. Keep the separate official installer recovery kit.
