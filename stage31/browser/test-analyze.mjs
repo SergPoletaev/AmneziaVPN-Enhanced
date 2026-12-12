@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {analyze} from "./analyze.mjs";
+const mk=(phase,hosts,verdict="works",overflow=0)=>({schema:1,kind:"browser_observation",site:"ya.ru",phase,verdict,hidden_resources:0,overflow_resources:overflow,resources:hosts.map(([host,e=0])=>({host,count:1,http_errors:e,status_unknown:0}))});
+const rows=[mk("baseline",[["ya.ru"],["cdn.example.com"]]),mk("direct_exceptions",[["ya.ru"],["error.example.com",1]],"partial"),mk("reconnected",[["ya.ru"],["cdn.example.com"]],"works",1)];
+const r=analyze(rows);
+assert.equal(r.comparisons[0].comparison,"unavailable");
+assert.deepEqual(r.comparisons[1].not_observed,["cdn.example.com"]);
+assert.deepEqual(r.comparisons[1].observed_http_errors,["error.example.com"]);
+assert.equal(r.comparisons[2].comparison,"limited_baseline_or_capture");
+assert.throws(()=>analyze([mk("baseline",[["192.168.1.1"]])]));
+assert.throws(()=>analyze([]));
+assert.equal(analyze([mk("baseline",[["ya.ru"]],"blocked"),mk("direct_exceptions",[["ya.ru"]])]).comparisons[1].comparison,"limited_baseline_or_capture");
+console.log("Dependency comparison fixtures passed");
