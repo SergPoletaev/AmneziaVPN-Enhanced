@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py diagnostics/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py diagnostics/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify RC8 public production profile
         if: steps.mode.outputs.package == 'true'
@@ -110,10 +110,11 @@ jobs:
           python3 stage26/integrate.py candidate
           python3 stage31/integrate.py candidate
           python3 diagnostics/integrate.py candidate
+          python3 stage33/integrate.py candidate
           test ! -e candidate/client/core/utils/vlessDirectSnapshot.h
           node stage31/browser/test.mjs
           node --check stage31/browser/popup.mjs
-          python3 stage24/inventory.py candidate > rc12-inventory.txt
+          python3 stage24/inventory.py candidate > rc13-inventory.txt
           python3 stage26/inventory.py candidate > brand-full-tree.json
   compile:
     needs: audit
@@ -197,7 +198,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python diagnostics/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (Test-Path candidate/client/core/utils/vlessDirectSnapshot.h) { throw 'Stage28 must not be included in RC12' }
+          python stage33/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path candidate/client/core/utils/vlessDirectSnapshot.h) { throw 'Stage28 must not be included in RC13' }
       - name: Print source integration report
         shell: pwsh
         run: Get-Content integration-report/integration.json
@@ -241,7 +244,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && needs.audit.outputs.package == 'true'
         with:
-          name: RC12-native-diagnostic-test-evidence
+          name: RC13-native-diagnostic-test-evidence
           path: |
             diagnostics-build/*Test.txt
             diagnostics-build/*Test.xml
@@ -393,6 +396,26 @@ jobs:
             throw 'Live domain routing or TUN configuration did not explicitly pass all expected cases'
           }
           Write-Host 'Verified 12 actual loopback live-routing cases and TUN configuration; no skipped test accepted.'
+      - name: Validate actual packaged native Xray C ABI without TUN activation
+        if: needs.audit.outputs.package == 'true'
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $json = ctest --test-dir deploy/build/client/tests -C Release --show-only=json-v1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $suite = ($json | Out-String | ConvertFrom-Json).tests | Where-Object name -eq 'DomainRoutingTest'
+          $entries = @($suite.properties | Where-Object name -eq 'ENVIRONMENT' | ForEach-Object { $_.value } | Where-Object { $_ -like 'AMNEZIA_XRAY_LIBRARY=*' })
+          if ($entries.Count -ne 1) { throw 'No unique native library' }
+          $dll = $entries[0].Substring('AMNEZIA_XRAY_LIBRARY='.Length)
+          $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1
+          if (!$route) { throw 'No active IPv4 route for preflight' }
+          $env:VOPREN_TEST_IFINDEX = "$($route.InterfaceIndex)"
+          $store = Join-Path $env:RUNNER_TEMP 'rc13-native-abi-store'
+          New-Item -ItemType Directory -Path $store | Out-Null
+          $env:VOPREN_EXPERIMENTAL_FAKEDNS_STORE = $store
+          $env:VOPREN_REQUIRE_NATIVE_STORE_ABI = '1'
+          python ../stage32/test-native-bindings.py $dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package unsigned Windows x64 test installer
         if: needs.audit.outputs.package == 'true'
         working-directory: candidate
@@ -401,8 +424,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'VoPreN_1.0.0-rc12_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC12 - TEST VM ONLY"
+          $name = 'VoPreN_1.0.0-rc13_WINDOWS-X64_VM-ONLY'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC13 - TEST VM ONLY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -420,7 +443,7 @@ jobs:
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
           python -c "import subprocess, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','diff','--binary','c71e65d9cd04cbfcd58de4f3df22d63808996c63','HEAD']))" "$out/source-changes.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item ../docs/rc12-candidate.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../docs/rc13-candidate.md "$out/READ-ME-FIRST.md"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
           Copy-Item ../stage31/browser "$out/browser-companion" -Recurse
           Copy-Item ../installer/diagnostics "$out/maintenance-observer" -Recurse
@@ -430,7 +453,7 @@ jobs:
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: VoPreN-1.0.0-rc12-Windows-x64-VM-ONLY
+          name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -486,21 +509,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download exact RC12 artifact from this run
+      - name: Download exact RC13 artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: VoPreN-1.0.0-rc12-Windows-x64-VM-ONLY
+          name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
           path: candidate-package
       - name: Check installer lifecycle on independent clean runner
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc12 -Extended -LiveRoutes
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc13 -Extended -LiveRoutes
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC12-installer-smoke-evidence
+          name: RC13-installer-smoke-evidence
           path: smoke-evidence/
           if-no-files-found: warn
           retention-days: 7

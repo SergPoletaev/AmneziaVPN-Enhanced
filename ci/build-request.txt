@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-12-rc12-quality-dialog-final-property-fix
+request=2026-12-12-rc13-consolidated-native-client-integration

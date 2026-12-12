@@ -29,6 +29,7 @@ stop=configure_api("amnezia_xray_stop",[])
 # Existing native ABI exports remain available.
 assert getattr(dll,"amnezia_xray_setsockcallback")
 assert getattr(dll,"amnezia_xray_setloghandler")
+store_setter=getattr(dll,"vopren_xray_set_stable_store",None)
 def consume(p):
     if not p: return None
     try: return c.string_at(p)
@@ -55,6 +56,23 @@ for invalid in [dict(opts,interfaceIndex=0),dict(opts,interfaceIndex=2147483647)
     error=consume(compile_profile(encode(native),encode(invalid),c.byref(out)))
     assert error and not out.value,"invalid options accepted"
 print("Native C profile preflight, ownership, preserved VLESS TLS and rejected options PASS",flush=True)
+if store_setter:
+    store_setter=configure_api("vopren_xray_set_stable_store",[c.c_char_p])
+    # Preflight only: no Wintun creation or system route mutation.
+    import subprocess
+    index=opts["interfaceIndex"]
+    cmd=f"(Get-NetIPAddress -InterfaceIndex {index} -AddressFamily IPv4 | Where-Object {{ $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' }} | Select-Object -First 1).IPAddress"
+    source=subprocess.check_output(["powershell.exe","-NoProfile","-NonInteractive","-Command",cmd],text=True).strip()
+    assert ipaddress.ip_address(source).version==4
+    tunopts=dict(opts,nativeTun=True,sourceIPv4=source)
+    out=c.c_void_p()
+    check(compile_profile(encode(native),encode(tunopts),c.byref(out)))
+    tun=json.loads(consume(out.value))
+    assert len(tun["inbounds"])==1 and tun["inbounds"][0]["protocol"]=="tun"
+    assert all(tun["outbounds"][i]["sendThrough"]==source for i in (1,2,3))
+    check(store_setter(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"].encode("utf-8")))
+elif os.environ.get("VOPREN_REQUIRE_NATIVE_STORE_ABI")=="1":
+    raise AssertionError("Integrated native store ABI missing")
 def read(s,n):
     b=bytearray()
     while len(b)<n:
@@ -116,3 +134,7 @@ for cycle in range(2):
         check(stop())
     assert not (Path(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"])/"mapping.lock").exists(),"store still locked"
 print("Native DLL configure/start/stop, authenticated SOCKS DNS, persistent restart PASS",flush=True)
+
+if store_setter:
+    check(store_setter(b""))
+    print("Native TUN config preflight and explicit stable-store C ABI PASS",flush=True)

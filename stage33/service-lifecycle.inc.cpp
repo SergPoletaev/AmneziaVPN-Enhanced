@@ -205,7 +205,12 @@ qint64 Xray::startDomain(const QString &native, const QJsonObject &options)
     if (!takeNativeError(amnezia_xray_configure(p.config.data()))
         || !takeNativeError(amnezia_xray_start()))
         return fail();
-    s.tun = verifiedTun();
+    // Wintun and IP Helper may publish the interface asynchronously.
+    for (int attempt = 0; attempt < 50 && !s.tun; ++attempt) {
+        s.tun = verifiedTun();
+        if (!s.tun)
+            QThread::msleep(100);
+    }
     if (!s.tun || !routeMatches(s.peer, s.uplink, s.source, true)
         || !routeMatches(s.dns, s.uplink, s.source, true)
         || !flushDomainDns() || !s.guard.allowTun(s.tun))
@@ -253,6 +258,8 @@ bool Xray::stopDomain()
             return false;
         s.store = false;
     }
+    for (int attempt = 0; attempt < 50 && !nativeTunAvailable(); ++attempt)
+        QThread::msleep(100);
     if (!nativeTunAvailable() || !routeMatches(s.peer, s.uplink)
         || !routeMatches(s.dns, s.uplink) || !flushDomainDns())
         return false;

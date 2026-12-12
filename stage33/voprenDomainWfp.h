@@ -11,7 +11,7 @@
 #include <QDir>
 #include <QHostAddress>
 #include <QVector>
-#include <array>
+#include <initializer_list>
 
 class VoprenDomainWfp final
 {

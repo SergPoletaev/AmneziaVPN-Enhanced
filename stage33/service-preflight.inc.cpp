@@ -97,7 +97,6 @@ bool selectUplink(const QHostAddress &peer, int &index, QString &source, QString
     }
     return false;
 }
-}
 
 struct PreparedDomain {
     QByteArray config;

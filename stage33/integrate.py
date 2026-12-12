@@ -54,7 +54,7 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     replace(SERVICE, "    #include <netioapi.h>\n", "    #include <netioapi.h>\n    #include \"voprenDomainWfp.h\"\n")
     # Compile the native lifecycle in the service and route only the explicitly
     # requested laboratory VLESS domain session through it.
-    replace(SERVICE, "#include <QHostAddress>\n", "#include <QHostAddress>\n#include <QFileInfo>\n#include <QDir>\n#include <QProcess>\n")
+    replace(SERVICE, "#include <QHostAddress>\n", "#include <QHostAddress>\n#include <QFileInfo>\n#include <QDir>\n#include <QProcess>\n#include <QThread>\n")
     replace(SERVICE, "    #include <netioapi.h>\n", "    #include <netioapi.h>\n    #include <aclapi.h>\n")
     replace(SERVICE, "bool Xray::startXray(const QString &cfg)\n",
             (HERE / "service-lifecycle.inc.cpp").read_text(encoding="utf-8") + "\n\nbool Xray::startXray(const QString &cfg)\n")
@@ -68,8 +68,6 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     replace(SERVICE, '    m_currentToken = 0;\n    m_exclusive = false;\n    m_ownerTimer.stop();\n    return stopXray();\n}\n\nbool Xray::stopAny()',
             '    if (nativeDomainActive())\n        return stopDomain();\n    m_currentToken = 0;\n    m_exclusive = false;\n    m_ownerTimer.stop();\n    return stopXray();\n}\n\nbool Xray::stopAny()')
     replace(SERVICE, "bool Xray::stopAny()\n{\n", "bool Xray::stopAny()\n{\n    if (nativeDomainActive())\n        return stopDomain();\n")
-    replace(SERVICE, '    QMetaObject::invokeMethod(qApp, [str = QString::fromUtf8(str)] {',
-            '    const QString copy = QString::fromUtf8(str);\n    QMetaObject::invokeMethod(qApp, [str = copy] {') if "    QMetaObject::invokeMethod(qApp, [str = QString::fromUtf8(str)] {" in read(SERVICE) else None
     replace(REP, "    SLOT(bool xrayPreflightDomainProfile(const QString &native, const QJsonObject &options));\n",
             "    SLOT(bool xrayPreflightDomainProfile(const QString &native, const QJsonObject &options));\n    SLOT(qint64 xrayStartDomainOwned(const QString &native, const QJsonObject &options));\n")
     replace(IPC_H, "    bool xrayPreflightDomainProfile(const QString &native, const QJsonObject &options) override;\n",
@@ -125,7 +123,6 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     replace(V, '    qDebug() << "Reconnect triggered. Reconnecting to the server";',
             '    // Native session heartbeat validates changes without opening a direct gap.\n    // Automatic replacement remains blocked until atomic reconnect is proven.\n    if (m_vpnConfiguration.value("voprenNativeDomain").toBool())\n        return;\n    qDebug() << "Reconnect triggered. Reconnecting to the server";')
     replace("service/server/CMakeLists.txt", "        Advapi32\n", "        Advapi32\n        Fwpuclnt\n")
-    replace("client/ui/qml/Pages2/PageSettingsAbout.qml", "VoPreN 1.0.0 RC12", "VoPreN 1.0.0 RC13") if False else None
     p = "client/ui/qml/Pages2/PageSettingsAbout.qml"
     if read(p).count("VoPreN 1.0.0 RC12") != 2:
         raise RuntimeError("RC13 About version anchor")
