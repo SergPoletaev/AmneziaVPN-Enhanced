@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-12-rc12-consolidated-after-isolated-gate-49000593863
+request=2026-12-12-rc12-about-version-two-anchors
