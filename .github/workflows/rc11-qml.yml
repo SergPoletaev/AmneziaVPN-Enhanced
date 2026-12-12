@@ -51,10 +51,17 @@ jobs:
           aqtversion: '==3.3.0'
           py7zrversion: '==0.22.*'
           extra: '--base https://mirrors.ocf.berkeley.edu/qt/'
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
       - name: Build only the existing real QML test
         shell: pwsh
         run: |
-          cmake -S candidate/client/tests/domainRouting -B qml-build -G "Visual Studio 17 2022" -A x64
+          if (-not $env:VCToolsVersion) { throw 'MSVC toolchain version missing' }
+          Get-Command cl.exe -ErrorAction Stop | Out-Host
+          Write-Host "MSVC toolchain: $env:VCToolsVersion; runner: $env:ImageOS-$env:ImageVersion"
+          cmake -S candidate/client/tests/domainRouting -B qml-build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build qml-build --config Release --target test_domain_routing_qml --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

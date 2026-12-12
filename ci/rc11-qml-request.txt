@@ -1,1 +1,1 @@
-request=2026-12-12-rc11-themed-checkbox-resource-explicit-qml-report
+request=2026-12-12-rc11-qml-msvc-discovery
