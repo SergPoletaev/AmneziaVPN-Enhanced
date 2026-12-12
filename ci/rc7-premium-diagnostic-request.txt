@@ -1,2 +1,0 @@
-candidate=48818074254
-request=2026-12-11-portable-canonical-version-v1.0.9
