@@ -267,8 +267,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/enhanced-conan-packages.tgz
           key: conan-archive-v2.28-release-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('candidate/conanfile.py', 'candidate/recipes/**', 'candidate/cmake/conan_provider.cmake', 'candidate/cmake/recipes_bootstrap.cmake') }}
+          restore-keys: |
+            conan-archive-v2.28-release-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
       - name: Import cached Conan packages
-        if: steps.conan-cache.outputs.cache-hit == 'true'
+        if: steps.conan-cache.outputs.cache-matched-key != ''
         shell: pwsh
         continue-on-error: true
         run: |
@@ -293,7 +295,9 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          conan cache save "*/*:*" --no-source --file "$env:RUNNER_TEMP/enhanced-conan-packages.tgz"
+          $archive = "$env:RUNNER_TEMP/enhanced-conan-packages.tgz"
+          if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+          conan cache save "*/*:*" --no-source --file $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save completed Conan archive
         if: steps.configure.outcome == 'success' && steps.export-cache.outcome == 'success' && steps.conan-cache.outputs.cache-hit != 'true'

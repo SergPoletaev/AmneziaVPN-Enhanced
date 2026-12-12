@@ -15,9 +15,21 @@
         temp = Path(tempfile.mkdtemp(prefix="vopren-core-", dir=self.build_folder))
         core = temp / "core"
         shutil.copytree(info["Dir"], core)
+        # Conan --format=json reserves stdout for its machine-readable graph.
+        # Forward child output through the recipe logger (stderr), even on failure.
+        def apply_patch(script, destination):
+            result = subprocess.run(
+                [sys.executable, str(payload / script), str(destination)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+            )
+            if result.stdout:
+                self.output.info(result.stdout.rstrip())
+            result.check_returncode()
+
         for patch in ("patch-explicit-binding.py", "patch-stable-fakedns.py", "patch-strict-fakedns.py"):
-            subprocess.run([sys.executable, str(payload / patch), str(core)], check=True)
-        subprocess.run([sys.executable, str(payload / "patch-callback-lifecycle.py"), self.source_folder], check=True)
+            apply_patch(patch, core)
+        apply_patch("patch-callback-lifecycle.py", self.source_folder)
         shutil.copyfile(payload / "domain-profile-export.go", Path(self.source_folder) / "vopren_domain_windows.go")
         profile = Path(self.source_folder) / "voprenprofile"
         profile.mkdir()
