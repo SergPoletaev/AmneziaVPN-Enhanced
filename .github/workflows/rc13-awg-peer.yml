@@ -50,12 +50,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49050722450
+          run-id: 49111867041
           name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
           path: candidate-package
       - name: Test exact installed tunnel service and encrypted local peer
         shell: pwsh
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'awg-evidence') -ExpectedRun 49050722450 -ExpectedCommit e27968188ac100608d4c0d70ba307758f30c038e -ExpectedArtifact 16650213342 -CandidateVersion rc13 -Extended -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe')
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'awg-evidence') -ExpectedRun 49111867041 -ExpectedCommit 43b10d3c69b659059f6fe4017a221ca38b9d51e7 -ExpectedArtifact 16676211596 -CandidateVersion rc13 -Extended -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
