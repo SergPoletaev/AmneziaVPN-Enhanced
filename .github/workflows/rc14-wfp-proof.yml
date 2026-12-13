@@ -1,0 +1,44 @@
+name: Scoped persistent WFP crash fence proof
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc14-wfp-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scoped-fence:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Validate loopback payload fixture before WFP
+        shell: pwsh
+        run: |
+          python -I -u stage36/test_fence.py --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build small standalone WFP proof
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /W4 stage36/scoped_fence.cpp /Fe:scoped_fence.exe /link Fwpuclnt.lib Rpcrt4.lib Ole32.lib Ws2_32.lib
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Verify persistent denial and dynamic permission revocation after owner death
+        shell: pwsh
+        run: |
+          python -I -u stage36/test_fence.py ./scoped_fence.exe ./fence-report.json
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC14-scoped-WFP-proof
+          path: fence-report.json
+          if-no-files-found: warn
+          retention-days: 7
