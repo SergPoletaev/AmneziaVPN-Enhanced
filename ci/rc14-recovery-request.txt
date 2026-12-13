@@ -1,1 +1,1 @@
-request=2026-12-13-rc14-exact-native-offline-emergency-recovery
+request=2026-12-13-rc14-recovery-sdk-ipv6-declarations

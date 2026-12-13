@@ -1,12 +1,15 @@
 // Offline RC14 recovery. No Qt, network access, service control or route changes.
 #define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <rpc.h>
 #include <initguid.h>
 #include <fwpmu.h>
-#include <iphlpapi.h>
-#include <netioapi.h>
+#include <iphlpapi.h> // includes Netioapi after Winsock IPv6 declarations
 #include <tlhelp32.h>
 #include <iostream>
 #include <string>
