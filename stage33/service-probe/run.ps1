@@ -114,6 +114,8 @@ function Wait-PortableIdle([string]$phase,[int]$seconds) {
         $lines=@(& $portable test-idle 2>&1)
         $code=$LASTEXITCODE
         Write-Host "Portable idle $phase exit=$code"
+        # Keep full predicate evidence on disk even on a failed job.
+        @("phase=$phase exit=$code")+$lines | Add-Content -LiteralPath (Join-Path $Evidence 'portable-idle.txt') -Encoding utf8
         $lines | Out-Host
         if ($code -eq 0) {return}
         if ($code -ne 4) {throw "Portable idle check failed at $phase with $code"}
@@ -175,6 +177,8 @@ try {
             & $portable test-recover
             if ($LASTEXITCODE -ne 4) {throw 'Portable recovery did not refuse active service'}
             $crashReport.portable_live_owner_refused=$true
+            Assert-Fence 1
+            Assert-Echo 'ping'
         }
         # Intentional abrupt death of only the disposable console process.
         Stop-LabConsole

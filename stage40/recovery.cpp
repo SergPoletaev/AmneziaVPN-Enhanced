@@ -14,6 +14,7 @@
 #include <iostream>
 #include <string>
 #include "rc14_fence_generated.h"
+#include "idle_policy.h"
 
 static bool admin() {
     SID_IDENTIFIER_AUTHORITY authority=SECURITY_NT_AUTHORITY;
@@ -74,30 +75,61 @@ static bool servicesStopped() {
     CloseServiceHandle(manager);
     return ok;
 }
-// A disconnected legacy TAP adapter may remain installed even when no
-// tunnel is active. Never confuse it with an active or residual native TUN.
-// Permit only positively identified DOWN legacy interfaces without nonlocal
-// forwarding routes; unknown state, active interface or query error blocks.
-static bool dormantLegacy(const MIB_IF_ROW2 &row) {
-    if((row.OperStatus!=IfOperStatusDown&&row.OperStatus!=IfOperStatusNotPresent
-         &&row.OperStatus!=IfOperStatusLowerLayerDown)
-       ||row.MediaConnectState==MediaConnectStateConnected)return false;
+// IP Helper can retain a DOWN virtual interface after Wintun has been
+// removed from the active adapter inventory. An alias alone is not a live
+// tunnel. Require an inactive nonhardware row, readable IPv4/IPv6 routes
+// and addresses, and no nonlocal/default/synthetic forwarding route.
+// Local addresses on a DOWN interface are diagnostic, not active routes.
+static bool dormantAdapter(const MIB_IF_ROW2 &row) {
+    const bool down=row.OperStatus==IfOperStatusDown
+        ||row.OperStatus==IfOperStatusNotPresent
+        ||row.OperStatus==IfOperStatusLowerLayerDown;
+    const bool hardware=row.InterfaceAndOperStatusFlags.HardwareInterface!=0;
+    const bool connected=row.MediaConnectState==MediaConnectStateConnected;
+    if(!down||hardware||connected)return false;
     MIB_IPFORWARD_TABLE2 *routes=nullptr;
-    const DWORD error=GetIpForwardTable2(AF_UNSPEC,&routes);
-    if(error!=NO_ERROR||!routes){std::cout<<"ROUTE_QUERY_ERROR="<<error<<std::endl;return false;}
-    bool ok=true;
+    const DWORD routeError=GetIpForwardTable2(AF_UNSPEC,&routes);
+    if(routeError!=NO_ERROR||!routes){
+        std::cout<<"ROUTE_QUERY_ERROR="<<routeError<<std::endl;return false;
+    }
+    bool unsafe=false;
+    unsigned routeCount=0;
     for(ULONG i=0;i<routes->NumEntries;++i){
         const auto &route=routes->Table[i];
         if(route.InterfaceLuid.Value!=row.InterfaceLuid.Value)continue;
-        // A DOWN interface can retain local system routes; reject default,
-        // half-default, manually installed or any other nonlocal route.
-        if(route.DestinationPrefix.PrefixLength<=1||route.Protocol!=MIB_IPPROTO_LOCAL){
-            std::cout<<"LEGACY_FORWARD_ROUTE_PREFIX_LENGTH="<<unsigned(route.DestinationPrefix.PrefixLength)
-                     <<" PROTOCOL="<<unsigned(route.Protocol)<<std::endl;ok=false;
+        ++routeCount;
+        const auto &prefix=route.DestinationPrefix;
+        bool synthetic=false;
+        if(prefix.Prefix.si_family==AF_INET){
+            const ULONG ip=ntohl(prefix.Prefix.Ipv4.sin_addr.s_addr);
+            // Block native synthetic destination ranges, even if reported
+            // as local. Do not mistake the adapter's own .1 host address
+            // for the FakeDNS .2 endpoint.
+            synthetic=(ip&0xfffe0000U)==0xc6120000U || ip==0xa9fefe02U;
+        }
+        const bool bad=recovery_policy::unsafeRoute(route.Protocol==MIB_IPPROTO_LOCAL,
+                                                   prefix.PrefixLength,synthetic);
+        if(bad){
+            std::cout<<"UNSAFE_ROUTE_FAMILY="<<unsigned(prefix.Prefix.si_family)
+                     <<" PREFIX_LENGTH="<<unsigned(prefix.PrefixLength)
+                     <<" PROTOCOL="<<unsigned(route.Protocol)<<std::endl;
+            unsafe=true;
         }
     }
     FreeMibTable(routes);
-    return ok;
+    MIB_UNICASTIPADDRESS_TABLE *addresses=nullptr;
+    const DWORD addressError=GetUnicastIpAddressTable(AF_UNSPEC,&addresses);
+    if(addressError!=NO_ERROR||!addresses){
+        std::cout<<"ADDRESS_QUERY_ERROR="<<addressError<<std::endl;return false;
+    }
+    unsigned addressCount=0;
+    for(ULONG i=0;i<addresses->NumEntries;++i){
+        if(addresses->Table[i].InterfaceLuid.Value==row.InterfaceLuid.Value)++addressCount;
+    }
+    FreeMibTable(addresses);
+    std::cout<<"DORMANT_ROUTES="<<routeCount<<" ADDRESSES="<<addressCount
+             <<" UNSAFE="<<unsafe<<std::endl;
+    return recovery_policy::dormantInterface(true,hardware,down,connected,true,unsafe,true);
 }
 static bool adaptersIdle() {
     MIB_IF_TABLE2 *table=nullptr;
@@ -109,9 +141,10 @@ static bool adaptersIdle() {
         const bool native=_wcsicmp(row.Alias,L"VoPreNDomains")==0;
         const bool legacy=_wcsicmp(row.Alias,L"AmneziaDomains")==0||_wcsicmp(row.Alias,L"AmneziaVPN")==0;
         if(!native&&!legacy)continue;
-        const bool dormant=!native&&dormantLegacy(row);
+        const bool dormant=dormantAdapter(row);
         std::cout<<"VPN_ADAPTER_KIND="<<(native?"native":"legacy")
                  <<" OPER="<<unsigned(row.OperStatus)<<" MEDIA="<<unsigned(row.MediaConnectState)
+                 <<" HARDWARE="<<unsigned(row.InterfaceAndOperStatusFlags.HardwareInterface)
                  <<" DORMANT_SAFE="<<dormant<<std::endl;
         if(!dormant)ok=false;
     }

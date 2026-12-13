@@ -57,10 +57,16 @@ jobs:
       - name: Build standalone native recovery without runtime redistributables
         shell: pwsh
         run: |
+          cl.exe /nologo /std:c++17 /EHsc /MT /W4 stage40/test_idle_policy.cpp /Fe:idle-policy-test.exe
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          & ./idle-policy-test.exe
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cl.exe /nologo /std:c++17 /EHsc /MT /utf-8 /W4 stage40/recovery.cpp /Fe:VoPreN-RC14-Recovery.exe /link Fwpuclnt.lib Rpcrt4.lib Iphlpapi.lib Advapi32.lib User32.lib Ws2_32.lib
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-          dumpbin /dependents VoPreN-RC14-Recovery.exe
+          $deps = @(dumpbin /dependents VoPreN-RC14-Recovery.exe)
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $deps | Out-Host
+          if (($deps -join ' ') -match '(?i)(Qt[56][A-Za-z]+|VCRUNTIME[0-9_]+|MSVCP[0-9_]+)\.dll') {throw 'Recovery unexpectedly requires an external runtime'}
           & ./VoPreN-RC14-Recovery.exe inspect
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - uses: jurplel/install-qt-action@v3
@@ -115,5 +121,6 @@ jobs:
             service-evidence/service-probe-restoration.json
             service-evidence/service-probe*.txt
             service-evidence/service-console*.txt
+            service-evidence/portable-idle.txt
           if-no-files-found: warn
           retention-days: 7
