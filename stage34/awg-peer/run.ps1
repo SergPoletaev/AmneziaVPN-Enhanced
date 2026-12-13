@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$ServiceExe,
       [Parameter(Mandatory)][string]$PeerExe,
-      [Parameter(Mandatory)][string]$Evidence)
+      [Parameter(Mandatory)][string]$Evidence,
+      [string]$OverlayProbe='')
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced') {throw 'Disposable hosted Windows runner only'}
@@ -13,7 +14,7 @@ if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Get-NetAdapter 
 if (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -like '10.253.72.*'}) {throw 'Fixture network already in use'}
 if (Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -in @('10.253.72.0/30','10.253.72.2/32')) {throw 'Fixture route already in use'}
 function Snapshot {
-    $routes=@(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object DestinationPrefix -in @('0.0.0.0/0','0.0.0.0/1','128.0.0.0/1','10.253.72.0/30','10.253.72.2/32') | ForEach-Object {"$($_.DestinationPrefix)|$($_.InterfaceIndex)|$($_.NextHop)|$($_.RouteMetric)"} | Sort-Object)
+    $routes=@(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object DestinationPrefix -in @('0.0.0.0/0','0.0.0.0/1','128.0.0.0/1','10.253.72.0/30','10.253.72.2/32','198.18.0.0/15','169.254.254.2/32') | ForEach-Object {"$($_.DestinationPrefix)|$($_.InterfaceIndex)|$($_.NextHop)|$($_.RouteMetric)"} | Sort-Object)
     $dns=@(Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object {$_.ServerAddresses.Count -gt 0} | ForEach-Object {"$($_.InterfaceIndex)|$($_.ServerAddresses -join ',')"} | Sort-Object)
     return (@($routes)+@($dns)) -join ';'
 }
@@ -49,6 +50,22 @@ function Remove-OwnedFixtureService {
 }
 if ((Invoke-FixtureSc 'query') -ne 1060) {throw 'Fixture service absence not established'}
 $before=Snapshot
+$direct=$null
+$directServer=$null
+$overlayError=$null
+$fixtureError=$null
+$oldPath=$env:PATH
+if ($OverlayProbe) {
+    $OverlayProbe=(Resolve-Path -LiteralPath $OverlayProbe).Path
+    $python=(Get-Command python.exe -ErrorAction Stop).Source
+    $worker=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../awg-overlay/overlay_io.py')).Path
+    $route=Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object NextHop -ne '0.0.0.0' | Sort-Object RouteMetric | Select-Object -First 1
+    if (!$route) {throw 'No direct IPv4 route'}
+    $direct=Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 | Where-Object {$_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*'} | Select-Object -First 1
+    if (!$direct -or $direct.InterfaceAlias.Contains('"')) {throw 'No usable direct fixture interface'}
+    if (Get-NetAdapter -Name AmneziaDomains -IncludeHidden -ErrorAction SilentlyContinue) {throw 'Existing domain overlay'}
+    if (Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -in @('198.18.0.0/15','169.254.254.2/32')) {throw 'Existing synthetic route'}
+}
 $baselineServicePids=@(Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue | ForEach-Object Id)
 $fixtureProcess=$null
 $dir=Join-Path $env:RUNNER_TEMP ('vopren-awg-'+[guid]::NewGuid().ToString('N'))
@@ -76,7 +93,7 @@ try {
     $null=New-Service -Name $name -BinaryPathName $command -StartupType Manual -DisplayName 'VoPreN disposable AWG fixture'
     $owned=$true
     $cfg=$null;$command=$null
-    $watchdogCode='Start-Sleep -Seconds 120; sc.exe stop ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
+    $watchdogCode='Start-Sleep -Seconds 210; sc.exe stop ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
     $watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
     & sc.exe sidtype $name unrestricted | Out-Host
@@ -112,8 +129,47 @@ try {
     }
     if (!$reply -or $reply.StatusCode -ne 200 -or $reply.Content -notmatch '^AWG-PEER-OK 10\.253\.72\.1:') {throw 'Encrypted AWG peer payload not confirmed'}
     Write-Host 'Actual installed AWG tunnel driver exchanged TCP payload with isolated obfuscated AWG peer PASS'
+    if ($OverlayProbe) {
+        $ready=Join-Path $dir 'direct-ready.json'
+        $directServer=Start-Process -FilePath $python -ArgumentList @('-I','-u',('"'+$worker+'"'),'serve',$direct.IPAddress,('"'+$ready+'"')) -PassThru -RedirectStandardOutput (Join-Path $Evidence 'overlay-direct.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'overlay-direct.stderr.txt')
+        for ($i=0;$i -lt 50 -and !(Test-Path -LiteralPath $ready);$i++) {
+            if ($directServer.HasExited) {throw 'Direct marker exited before readiness'}
+            Start-Sleep -Milliseconds 100
+        }
+        if (!(Test-Path -LiteralPath $ready)) {throw 'Direct marker not ready'}
+        $dnsPort=[int](Get-Content -Raw -LiteralPath $ready | ConvertFrom-Json).dns_port
+        if (!(Get-NetUDPEndpoint -LocalPort $dnsPort -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $directServer.Id)) {throw 'Direct DNS endpoint not owned by fixture'}
+        $env:PATH="$(Split-Path -Parent $ServiceExe);$oldPath"
+        $args=@(('"'+$python+'"'),('"'+$worker+'"'),('"'+$direct.InterfaceAlias+'"'),$direct.IPAddress,"$dnsPort")
+        $overlay=Start-Process -FilePath $OverlayProbe -ArgumentList $args -PassThru -RedirectStandardOutput (Join-Path $Evidence 'overlay-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'overlay-probe.stderr.txt')
+        if (!$overlay.WaitForExit(105000)) {
+            $overlay.Kill($true)
+            [void]$overlay.WaitForExit(5000)
+            throw 'AWG overlay probe deadline'
+        }
+        if ($overlay.ExitCode -ne 0) {throw "AWG overlay probe exit $($overlay.ExitCode)"}
+        Write-Host 'Actual installed AWG/Xray overlay passed both split modes'
+    }
+} catch {
+    $fixtureError=$_.Exception.Message
+    Write-Warning $fixtureError
 } finally {
     $cleanupError=$null
+    $env:PATH=$oldPath
+    if ($directServer -and !$directServer.HasExited) {$directServer.Kill($true);[void]$directServer.WaitForExit(5000)}
+    if ($OverlayProbe) {
+        # An abandoned IPC owner expires after 30 s. Require restoration
+        # before removing the encrypted transport underneath the overlay.
+        for ($i=0;$i -lt 40;$i++) {
+            if (!(Get-NetAdapter -Name AmneziaDomains -IncludeHidden -ErrorAction SilentlyContinue)) {break}
+            Start-Sleep -Seconds 1
+        }
+        if (Get-NetAdapter -Name AmneziaDomains -IncludeHidden -ErrorAction SilentlyContinue) {$cleanupError='Domain overlay adapter remains'}
+        foreach ($file in @('overlay-probe.stdout.txt','overlay-probe.stderr.txt','overlay-direct.stderr.txt')) {
+            $log=Join-Path $Evidence $file
+            if (Test-Path -LiteralPath $log) {Get-Content -LiteralPath $log | Out-Host}
+        }
+    }
     if ($owned) {
         try {
             Remove-OwnedFixtureService
@@ -142,3 +198,4 @@ if ((Invoke-FixtureSc 'query') -ne 1060 -or (Get-NetIPAddress -AddressFamily IPv
 $unexpected=@(Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue | Where-Object {$_.Id -notin $baselineServicePids})
 if ($unexpected.Count) {throw "Unexpected service process after AWG fixture: $($unexpected.Id -join ',')"}
 Write-Host 'AWG fixture service, route, DNS and process restoration PASS'
+if ($fixtureError) {throw $fixtureError}

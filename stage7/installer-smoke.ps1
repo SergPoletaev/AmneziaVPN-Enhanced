@@ -11,6 +11,7 @@ param(
     [switch]$NativeTunProbe,
     [string]$NativeServiceProbe = '',
     [string]$AwgPeerProbe = '',
+    [string]$AwgOverlayProbe = '',
     [string]$MigrationMarkerToken = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -379,7 +380,7 @@ try {
         $report.awg_peer_probe_passed = $false
         try {
             if ($CandidateVersion -ne 'rc13' -or !$report.service_restart) {throw 'Requires installed RC13'}
-            & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence
+            & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence -OverlayProbe $AwgOverlayProbe
             $report.awg_peer_probe_passed = $true
         } catch {
             $report.awg_peer_probe_error = $_.Exception.Message

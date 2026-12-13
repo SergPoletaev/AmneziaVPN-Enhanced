@@ -1,4 +1,4 @@
-name: RC13 actual installed AmneziaWG peer gate
+name: RC13 actual installed AWG and native domain overlay gate
 on:
   push:
     branches: [main]
@@ -10,7 +10,7 @@ permissions:
 jobs:
   awg-peer:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +25,14 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Validate isolated overlay responder before setup
+        shell: pwsh
+        run: |
+          python -I -u stage34/awg-overlay/overlay_io.py --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - name: Parse PowerShell fixture before build or install
         shell: pwsh
         run: |
@@ -41,9 +49,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory awg-source/cmd/vopren-fixture | Out-Null
-          Copy-Item stage34/awg-peer/main.go awg-source/cmd/vopren-fixture/main.go
+          Copy-Item stage34/awg-peer/*.go awg-source/cmd/vopren-fixture/
           Push-Location awg-source
           try {
+            go test -mod=readonly ./cmd/vopren-fixture
+            if ($LASTEXITCODE -ne 0) {throw 'AWG DNS responder self-test failed'}
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
             if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
           } finally {Pop-Location}
@@ -53,9 +63,42 @@ jobs:
           run-id: 49111867041
           name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
           path: candidate-package
-      - name: Test exact installed tunnel service and encrypted local peer
+      - name: Recover and verify exact compiler sources from installer artifact
         shell: pwsh
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'awg-evidence') -ExpectedRun 49111867041 -ExpectedCommit 43b10d3c69b659059f6fe4017a221ca38b9d51e7 -ExpectedArtifact 16676211596 -CandidateVersion rc13 -Extended -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe')
+        run: |
+          $patch=(Resolve-Path candidate-package/source-changes.patch).Path
+          if ((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -ne '989885e35d352abe0b88157be56e344c23b783f65bdcb63b3fe42d48bd7445dc') {throw 'Exact source patch checksum mismatch'}
+          New-Item -ItemType Directory exact-src | Out-Null
+          Push-Location exact-src
+          try {
+            git init -q
+            git apply --include=client/core/utils/domainRouting.cpp --include=client/core/utils/domainRouting.h $patch
+            if ($LASTEXITCODE -ne 0) {throw 'Exact compiler extraction failed'}
+            if ((Get-FileHash -Algorithm SHA256 client/core/utils/domainRouting.cpp).Hash.ToLowerInvariant() -ne '234c87d6ae957a2a7059990f76401c4470b85b24b8d0a84bcadb7926b0843e01') {throw 'Compiler source checksum mismatch'}
+            if ((Get-FileHash -Algorithm SHA256 client/core/utils/domainRouting.h).Hash.ToLowerInvariant() -ne '78cc0cb0e8c888d1f56f2c3adb91ef58f28a061ab91e8dcc659704eae3d77085') {throw 'Compiler header checksum mismatch'}
+            Copy-Item ../stage34/awg-overlay/routeModes.h client/core/utils/routeModes.h
+          } finally {Pop-Location}
+      - uses: jurplel/install-qt-action@v3
+        with:
+          version: '6.10.1'
+          arch: win64_msvc2022_64
+          modules: 'qtremoteobjects'
+          cache: false
+          aqtversion: '==3.3.0'
+          py7zrversion: '==0.22.*'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile only exact domain compiler and IPC fixture
+        shell: pwsh
+        run: |
+          cmake -S stage34/awg-overlay -B overlay-build "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR" "-DEXACT_SOURCE_DIR=$((Resolve-Path exact-src).Path)"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cmake --build overlay-build --config Release
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Test real AWG and Xray simultaneously with direct and encrypted payloads
+        shell: pwsh
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'awg-evidence') -ExpectedRun 49111867041 -ExpectedCommit 43b10d3c69b659059f6fe4017a221ca38b9d51e7 -ExpectedArtifact 16676211596 -CandidateVersion rc13 -Extended -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -63,6 +106,7 @@ jobs:
           path: |
             awg-evidence/smoke-report.json
             awg-evidence/awg-peer.*.txt
+            awg-evidence/overlay-*.txt
             awg-evidence/sc-final.txt
           if-no-files-found: warn
           retention-days: 7

@@ -47,6 +47,12 @@ func main(){
  fmt.Printf("AWG peer bound dynamic UDP port %d\n",port)
  listener,e:=stack.ListenTCP(&net.TCPAddr{IP:net.ParseIP("10.253.72.2"),Port:18080});check(e)
  defer listener.Close()
+ dns,e:=stack.ListenUDP(&net.UDPAddr{IP:net.ParseIP("10.253.72.2"),Port:15353});check(e)
+ defer dns.Close()
+ go func(){
+  buf:=make([]byte,4096)
+  for {n,addr,e:=dns.ReadFrom(buf);if e!=nil{return};if r:=labDNS(buf[:n]);r!=nil{if _,e=dns.WriteTo(r,addr);e!=nil{return}}}
+ }()
  mux:=http.NewServeMux()
  mux.HandleFunc("/awg-proof",func(w http.ResponseWriter,r *http.Request){
   if r.RemoteAddr==""{http.Error(w,"no source",500);return}
