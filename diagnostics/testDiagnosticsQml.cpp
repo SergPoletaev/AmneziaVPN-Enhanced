@@ -5,6 +5,7 @@
 #include <QQuickItem>
 #include <QTest>
 #include <QScopedPointer>
+#include <QColor>
 class DiagnosticsQmlTest:public QObject {
  Q_OBJECT
 private slots:
@@ -41,7 +42,7 @@ QtObject {
   window.setData(R"(
 import QtQuick
 import QtQuick.Controls
-ApplicationWindow { width: 640; height: 800; visible: true }
+ApplicationWindow { width: 380; height: 530; visible: true }
 )",QUrl());
   QScopedPointer<QObject> host(window.create());
   QVERIFY2(host,qPrintable(window.errorString()));
@@ -55,12 +56,26 @@ ApplicationWindow { width: 640; height: 800; visible: true }
   QVERIFY2(dialog,qPrintable(component.errorString()));
   QVERIFY(QMetaObject::invokeMethod(dialog.data(),"open"));
   QTRY_VERIFY(dialog->property("opened").toBool());
+  auto *surface=dialog->findChild<QObject*>("diagnosticsSurface");
+  QVERIFY(surface);
+  QCOMPARE(surface->property("color").value<QColor>(),QColor("#18181B"));
+  auto *closeAction=dialog->findChild<QObject*>("diagnosticsClose");
+  QVERIFY(closeAction);
+  auto *viewport=dialog->findChild<QObject*>("diagnosticsViewport");
+  QVERIFY(viewport);
+  QTRY_VERIFY(viewport->property("height").toReal()>0);
+  QVERIFY(dialog->property("height").toReal()<=win->height());
+  if(file=="EgressDiagnostics"){
+    auto *label=dialog->findChild<QObject*>("diagnosticsIpifyLabel");
+    QVERIFY(label);
+    QCOMPARE(label->property("text").toString(),QStringLiteral("IPv4 \u00b7 api.ipify.org"));
+  }
   if(file=="BrowserBenchmark"){
     QObject *editor=dialog->findChild<QObject*>("benchmarkHosts");
     QVERIFY(editor);
     QCOMPARE(editor->property("text").toString(),QString("ya.ru\nvk.com"));
   }
-  QVERIFY(QMetaObject::invokeMethod(dialog.data(),"close"));
+  QVERIFY(QMetaObject::invokeMethod(closeAction,"clicked"));
   QTRY_VERIFY(!dialog->property("visible").toBool());
   QVERIFY2(errors.isEmpty(),qPrintable(errors.join('\n')));
  }

@@ -111,13 +111,13 @@ int SystemController::importBrowserBenchmark(const QUrl &file)
 }
 
 bool SystemController::isAuthenticated()''')
-    c["client/ui/controllers/egressProbe.h"]=(HERE/"egressProbe.h").read_text()
-    c["client/ui/controllers/qualityProbe.h"]=(HERE/"qualityProbe.h").read_text()
-    c["client/ui/controllers/browserReport.h"]=(HERE/"browserReport.h").read_text()
+    c["client/ui/controllers/egressProbe.h"]=(HERE/"egressProbe.h").read_text(encoding="utf-8")
+    c["client/ui/controllers/qualityProbe.h"]=(HERE/"qualityProbe.h").read_text(encoding="utf-8")
+    c["client/ui/controllers/browserReport.h"]=(HERE/"browserReport.h").read_text(encoding="utf-8")
     q="client/ui/qml/"
-    c[q+"Components/BrowserBenchmark.qml"]=(HERE/"BrowserBenchmark.qml").read_text()
-    c[q+"Components/QualityDiagnostics.qml"]=(HERE/"QualityDiagnostics.qml").read_text()
-    c[q+"Components/EgressDiagnostics.qml"]=(HERE/"EgressDiagnostics.qml").read_text()
+    c[q+"Components/BrowserBenchmark.qml"]=(HERE/"BrowserBenchmark.qml").read_text(encoding="utf-8")
+    c[q+"Components/QualityDiagnostics.qml"]=(HERE/"QualityDiagnostics.qml").read_text(encoding="utf-8")
+    c[q+"Components/EgressDiagnostics.qml"]=(HERE/"EgressDiagnostics.qml").read_text(encoding="utf-8")
     rep(q+"qml.qrc","        <file>Components/HomeServerSummary.qml</file>","        <file>Components/HomeServerSummary.qml</file>\n        <file>Components/EgressDiagnostics.qml</file>\n        <file>Components/QualityDiagnostics.qml</file>\n        <file>Components/BrowserBenchmark.qml</file>")
     p=q+"Pages2/PageSettingsApiAvailableCountries.qml"
     rep(p,"        navigationButtons: [\n","""        navigationButtons: [
@@ -153,6 +153,9 @@ bool SystemController::isAuthenticated()''')
     vals["QualityDiagnostics"]={"Connection quality":"Качество соединения","Connection changed. Repeat the test.":"Соединение изменилось. Повторите тест.","Provider refused the test. Use the public browser test.":"Сервис отклонил тест. Используйте проверку в браузере.","Test endpoint unavailable.":"Сервис тестирования недоступен.","Partial result. Some requests failed.":"Частичный результат. Некоторые запросы не выполнены.","Test completed.":"Проверка завершена.","Cloudflare HTTPS test: up to 12 MiB of test payload. The service sees your source IP. Results measure current routing to Cloudflare, not guaranteed VPN capacity.":"HTTPS-тест Cloudflare: до 12 МиБ тестовых данных. Сервис видит исходный IP. Результат характеризует текущий маршрут к Cloudflare, а не максимальную скорость VPN.","Download":"Загрузка","Upload":"Отдача","HTTPS latency":"Задержка HTTPS","Latency variation":"Разброс задержки","Mbps":"Мбит/с","ms":"мс","Requests: %1 / 8; failed: %2":"Запросы: %1 / 8; ошибок: %2","Testing…":"Проверка…","Start quality test":"Проверить скорость","Cancel test":"Остановить","Test cancelled.":"Проверка остановлена.","Open full browser test":"Полный тест в браузере"}
     vals["EgressDiagnostics"]["Browser benchmark"]="Бенчмарк браузера"
     vals["BrowserBenchmark"]={"Browser benchmark":"Бенчмарк браузера","Without VPN":"Без VPN","All through VPN":"Всё через VPN","Direct exceptions":"Напрямую","Reconnected":"Переподключение","Enter 1–100 hostnames without URLs, paths or IP addresses.":"Введите от 1 до 100 доменных имён без URL, путей и IP-адресов.","Host list saved.":"Список сохранён.","Select browser report":"Выберите отчёт браузера","JSONL reports (*.jsonl)":"Отчёты JSONL (*.jsonl)","Cannot read report or report exceeds allowed limits.":"Не удалось прочитать отчёт или превышен допустимый размер.","Observations: %1; rejected rows: %2":"Наблюдений: %1; отклонено записей: %2","Open sites in your normal default browser. Capture metrics using the VoPreN companion extension and import its JSONL report. No browser profile, passwords or cookies are accessed by VoPreN.":"Открывайте сайты в обычном браузере по умолчанию. Снимайте показатели расширением VoPreN и импортируйте его JSONL-отчёт. Клиент не получает доступ к профилю, паролям или cookies.","Save list":"Сохранить","Copy list":"Копировать список","Paste the list into the browser companion.":"Вставьте список в расширение браузера.","Open next site (%1/%2)":"Открыть следующий сайт (%1/%2)","Restart site list":"Начать список заново","Cannot open site.":"Не удалось открыть сайт.","Browser companion":"Расширение для браузера","Reading report…":"Чтение отчёта…","Import browser report":"Импорт отчёта браузера","Observations: %1; distinct sites: %2; works: %3; partial: %4; blocked: %5; failed: %6; not rated: %7":"Наблюдений: %1; сайтов: %2; работает: %3; частично: %4; ограничено: %5; ошибки: %6; без оценки: %7","Median load: %1 ms (%2 observations)":"Медиана загрузки: %1 мс (%2 наблюдений)","No completed load timings":"Нет времени завершённой загрузки","Browser timings and user ratings are not evidence of actual traffic egress. Cache, authentication and CAPTCHA can affect comparisons.":"Метрики браузера и оценки пользователя не доказывают направление трафика. Кэш, авторизация и CAPTCHA влияют на сравнение."}
+    vals["EgressDiagnostics"]["Close"]="Закрыть"
+    vals["QualityDiagnostics"]["Close"]="Закрыть"
+    vals["BrowserBenchmark"]["Close"]="Закрыть"
     for ctx,items in vals.items():
         node=next((x for x in tree.findall("context") if x.findtext("name")==ctx),None)
         if node is None:node=ET.SubElement(tree,"context");ET.SubElement(node,"name").text=ctx

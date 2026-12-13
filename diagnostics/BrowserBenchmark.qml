@@ -15,7 +15,51 @@ Dialog {
     anchors.centerIn: parent
     width: Math.min(parent ? parent.width-24 : 420, 520)
     height: Math.min(parent ? parent.height-24 : 600, 650)
-    standardButtons: Dialog.Close
+    padding: 16
+    spacing: 10
+    background: Rectangle {
+        objectName: "diagnosticsSurface"
+        color: AmneziaStyle.color.bgSurface
+        radius: 16
+        border.width: 1
+        border.color: AmneziaStyle.color.borderSoft
+    }
+    palette.window: AmneziaStyle.color.bgSurface
+    palette.windowText: AmneziaStyle.color.textPrimary
+    palette.base: AmneziaStyle.color.bgField
+    palette.text: AmneziaStyle.color.textPrimary
+    palette.button: AmneziaStyle.color.bgSurfaceAlt
+    palette.buttonText: AmneziaStyle.color.textPrimary
+    palette.highlight: AmneziaStyle.color.connectionActive
+    palette.highlightedText: AmneziaStyle.color.textInverted
+    header: Item {
+        implicitHeight: heading.implicitHeight + 26
+        BodyTextType {
+            id: heading
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 16
+            text: root.title
+            color: AmneziaStyle.color.textPrimary
+            font.weight: 600
+            font.pixelSize: 18
+        }
+    }
+    footer: Item {
+        implicitHeight: closeAction.implicitHeight + 16
+        ButtonType {
+            id: closeAction
+            objectName: "diagnosticsClose"
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 12
+            variant: ButtonType.Text
+            size: ButtonType.Small
+            text: qsTr("Close")
+            onClicked: root.close()
+        }
+    }
     property var hosts: []
     property int nextIndex: 0
     property int requestId: 0
@@ -57,11 +101,17 @@ Dialog {
             root.status=qsTr("Observations: %1; rejected rows: %2").arg(values.accepted).arg(values.invalid)
         }
     }
-    contentItem: ScrollView {
+    contentItem: Flickable {
+        id: viewport
+        objectName: "diagnosticsViewport"
         clip: true
-        contentWidth: availableWidth
+        contentWidth: width
+        contentHeight: panel.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         ColumnLayout {
-            width: parent.width
+            id: panel
+            width: viewport.width
             spacing: 8
             SmallTextType {
                 Layout.fillWidth: true
@@ -79,9 +129,9 @@ Dialog {
             }
             RowLayout {
                 Layout.fillWidth: true
-                ButtonType { Layout.fillWidth: true; size: ButtonType.Small; text: qsTr("Save list"); onClicked: root.saveList() }
+                ButtonType { Layout.fillWidth: true; size: ButtonType.Small; variant: ButtonType.Secondary; text: qsTr("Save list"); onClicked: root.saveList() }
                 ButtonType {
-                    Layout.fillWidth: true; size: ButtonType.Small
+                    Layout.fillWidth: true; size: ButtonType.Small; variant: ButtonType.Secondary
                     text: qsTr("Copy list")
                     onClicked: {
                         if(root.saveList()){SystemController.copyBenchmarkHosts();root.status=qsTr("Paste the list into the browser companion.")}
@@ -107,6 +157,7 @@ Dialog {
             ButtonType {
                 Layout.fillWidth: true
                 enabled: !root.importing
+                variant: ButtonType.Secondary
                 text: root.importing ? qsTr("Reading report…") : qsTr("Import browser report")
                 onClicked: reportPicker.open()
             }
