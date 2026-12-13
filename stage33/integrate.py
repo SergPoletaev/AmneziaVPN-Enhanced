@@ -133,6 +133,144 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
         raise RuntimeError("RC13 About version anchor")
     changes[p] = read(p).replace("VoPreN 1.0.0 RC12", "VoPreN 1.0.0 RC13")
     replace("deploy/installer/qif/controlscript.js", "RC12 - TEST VM ONLY", "RC13 - TEST VM ONLY")
+    # Harden the actual AWG/WG domain overlay, not just the VLESS profile.
+    # Retain upstream SOCKS/test path and application rule semantics.
+    D = "client/core/utils/domainRouting.cpp"
+    DP = "client/core/protocols/domainRoutingProtocol.cpp"
+    DT = "client/tests/domainRouting/testDomainRouting.cpp"
+    replace(D, '        const QJsonObject sniffing = result.value("inbounds").toArray().first().toObject().value("sniffing").toObject();',
+            '''        QJsonObject sniffing = result.value("inbounds").toArray().first().toObject().value("sniffing").toObject();
+        // Native packet ingress trusts FakeDNS mappings, not an arbitrary HTTP
+        // Host, TLS SNI or QUIC payload on a connection to an unrelated IP.
+        sniffing.insert("metadataOnly", true);
+        sniffing.insert("destOverride", QJsonArray{"fakedns"});
+        QJsonObject dns = result.value("dns").toObject();
+        QJsonArray nativeServers = dns.value("servers").toArray();
+        for (qsizetype i = 1; i < nativeServers.size(); ++i) {
+            QJsonObject server = nativeServers.at(i).toObject();
+            // Match all domains explicitly on the default path. Never let a
+            // failed selected-path DNS query fall back to another path.
+            if (server.value("tag").toString() == defaultTag + QStringLiteral("-dns")) {
+                server.insert("domains", QJsonArray{"regexp:^.+$"});
+                server.insert("skipFallback", true);
+                server.insert("finalQuery", i == nativeServers.size() - 1);
+            }
+            nativeServers.replace(i, server);
+        }
+        dns.insert("servers", nativeServers);
+        dns.insert("disableFallbackIfMatch", true);
+        result.insert("dns", dns);
+        // Non-address DNS questions return empty rather than exposing a
+        // separate raw DNS path. Keep selected DNS and app rules intact.
+        QJsonArray outbounds = result.value("outbounds").toArray();
+        QJsonObject dnsOutbound = outbounds.last().toObject();
+        dnsOutbound.remove("proxySettings");
+        dnsOutbound.insert("settings", QJsonObject{
+            {"rules", QJsonArray{QJsonObject{{"action","hijack"},{"qType","1,28"}},
+                                  QJsonObject{{"action","return"},{"rCode",0}}}}
+        });
+        outbounds.replace(outbounds.size()-1, dnsOutbound);
+        result.insert("outbounds", outbounds);
+        // Unknown synthetic addresses must not accidentally match a managed
+        // IP range or the direct default path. Known mappings are converted
+        // to domain destinations by the core before this IP condition.
+        QJsonObject routingConfig = result.value("routing").toObject();
+        QJsonArray nativeRules = routingConfig.value("rules").toArray();
+        qsizetype guardPosition = nativeRules.size();
+        for (qsizetype i = 5; i < nativeRules.size(); ++i) {
+            const auto rule = nativeRules.at(i).toObject();
+            if (rule.contains("ip") || (rule.contains("network") && !rule.contains("domain") && !rule.contains("process"))) {
+                guardPosition = i;
+                break;
+            }
+        }
+        nativeRules.insert(guardPosition, QJsonObject{{"type","field"},
+            {"inboundTag",QJsonArray{"tun-in"}},{"ip",QJsonArray{"198.18.0.0/15"}},
+            {"outboundTag","blocked"}});
+        routingConfig.insert("rules", nativeRules);
+        result.insert("routing", routingConfig);''')
+    # Do not use an arbitrary first IPv4 address: get the source chosen
+    # by Windows for the VPN peer before creating the native WG tunnel.
+    replace(DP, '    const int index = NetworkUtilities::AdapterIndexTo(endpoint);\n    const QNetworkInterface direct = QNetworkInterface::interfaceFromIndex(index);',
+            '''    SOCKADDR_INET dest = {}, source = {};
+    dest.Ipv4.sin_family = AF_INET;
+    dest.Ipv4.sin_addr.s_addr = htonl(endpoint.toIPv4Address());
+    MIB_IPFORWARD_ROW2 peerRoute = {};
+    if (GetBestRoute2(nullptr, 0, nullptr, &dest, 0, &peerRoute, &source) != NO_ERROR
+        || !peerRoute.InterfaceIndex || source.si_family != AF_INET) {
+        return ErrorCode::DomainRoutingConfigInvalid;
+    }
+    MIB_IF_ROW2 row = {};
+    row.InterfaceLuid = peerRoute.InterfaceLuid;
+    if (GetIfEntry2(&row) != NO_ERROR || row.OperStatus != IfOperStatusUp
+        || !row.InterfaceAndOperStatusFlags.HardwareInterface
+        || (row.Type != IF_TYPE_ETHERNET_CSMACD && row.Type != IF_TYPE_IEEE80211)) {
+        return ErrorCode::DomainRoutingConfigInvalid;
+    }
+    const int index = int(peerRoute.InterfaceIndex);
+    const QHostAddress selectedSource(ntohl(source.Ipv4.sin_addr.s_addr));
+    const QNetworkInterface direct = QNetworkInterface::interfaceFromIndex(index);''')
+    replace(DP, '        if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol && !entry.ip().isLinkLocal()) {',
+            '        if (entry.ip() == selectedSource && !entry.ip().isLinkLocal() && !entry.ip().isLoopback()) {')
+    replace(DP, '    m_options.direct.dnsServers = interfaceDns(index);',
+            '''    m_options.direct.dnsServers = interfaceDns(index);
+    if (m_options.direct.sourceAddress.isEmpty() || m_options.direct.dnsServers.isEmpty())
+        return ErrorCode::DomainRoutingConfigInvalid;''')
+    replace(DP, '    const bool running = IpcClient::withInterface(',
+            '''    bool tunnelAvailable = false;
+    for (const auto &network : QNetworkInterface::allInterfaces()) {
+        if (network.humanReadableName() != m_options.tunnel.interfaceName
+            || !network.flags().testFlag(QNetworkInterface::IsUp))
+            continue;
+        for (const auto &entry : network.addressEntries())
+            tunnelAvailable = tunnelAvailable || entry.ip().toString() == m_options.tunnel.sourceAddress;
+    }
+    if (!tunnelAvailable) {
+        fail(ErrorCode::DomainRoutingConfigInvalid);
+        return;
+    }
+    const bool running = IpcClient::withInterface(''')
+    # Native WG overlay must not inherit the global physical-interface
+    # callback; both explicit per-outbound bindings remain authoritative.
+    replace(SERVICE, '    if (!startXray(cfg)) {', '    if (!startXray(cfg, exclusive)) {')
+    replace(HEADER, '    bool startXray(const QString& cfg);', '    bool startXray(const QString& cfg, bool exclusive);')
+    replace(SERVICE, 'bool Xray::startXray(const QString &cfg)\n', 'bool Xray::startXray(const QString &cfg, bool exclusive)\n')
+    replace(SERVICE, '    if (auto err = amnezia_xray_setsockcallback(ctxSockCallback, this); err != nullptr) {',
+            '''    bool explicitPaths = false;
+#ifdef Q_OS_WIN
+    if (exclusive) {
+        const auto config = QJsonDocument::fromJson(cfg.toUtf8()).object();
+        const auto inbounds = config.value("inbounds").toArray();
+        if (inbounds.size() == 1) {
+            const auto in = inbounds.first().toObject();
+            explicitPaths = in.value("protocol").toString() == "tun"
+                && in.value("settings").toObject().value("name").toString() == "AmneziaDomains";
+        }
+    }
+#else
+    Q_UNUSED(exclusive)
+#endif
+    if (auto err = amnezia_xray_setsockcallback(explicitPaths ? nullptr : ctxSockCallback,
+                                               explicitPaths ? nullptr : this); err != nullptr) {''')
+    # Actual native configuration preflight tests remain in the existing
+    # DomainRoutingTest, including the original twelve live SOCKS cases.
+    replace(DT, '    QCOMPARE(inbounds.first().toObject().value("protocol").toString(), QStringLiteral("tun"));',
+            '''    QCOMPARE(inbounds.first().toObject().value("protocol").toString(), QStringLiteral("tun"));
+    const auto sniff = inbounds.first().toObject().value("sniffing").toObject();
+    QVERIFY(sniff.value("metadataOnly").toBool());
+    QCOMPARE(sniff.value("destOverride").toArray(), QJsonArray{"fakedns"});
+    const auto nativeDns = config.value("dns").toObject();
+    QVERIFY(nativeDns.value("disableFallbackIfMatch").toBool());
+    QVERIFY(nativeDns.value("servers").toArray().last().toObject().value("finalQuery").toBool());
+    const auto rules = config.value("routing").toObject().value("rules").toArray();
+    bool syntheticGuard = false;
+    for (const auto &value : rules) {
+        const auto rule = value.toObject();
+        syntheticGuard = syntheticGuard || (rule.value("outboundTag").toString() == "blocked"
+            && rule.value("ip").toArray().contains("198.18.0.0/15"));
+    }
+    QVERIFY(syntheticGuard);''')
+
     # Payload is copied into exported recipe sources so package recipe revision
     # and existing Conan cache key change with its actual contents.
     sources = {
