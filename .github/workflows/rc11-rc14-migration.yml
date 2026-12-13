@@ -1,0 +1,51 @@
+name: RC11 to RC14 upgrade and exact RC11 rollback (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc11-rc14-migration-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  migration:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate script syntax
+        shell: pwsh
+        run: |
+          foreach($path in @('stage41/migration.ps1','stage7/installer-smoke.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoPreN-1.0.0-rc11-Windows-x64-VM-ONLY
+          path: rollback-package
+          run-id: 48973598888
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoPreN-1.0.0-rc14-Windows-x64-VM-ONLY
+          path: candidate-package
+          run-id: 49141304364
+          github-token: ${{ github.token }}
+      - name: Rehearse exact RC11 to RC14 and rollback to RC11
+        shell: pwsh
+        run: ./stage41/migration.ps1 -RollbackArtifactDir ./rollback-package -ArtifactDir ./candidate-package -EvidenceDir ./migration-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC11-RC14-migration-evidence
+          path: |
+            migration-evidence/migration-report.json
+            migration-evidence/enhanced-smoke/smoke-report.json
+            migration-evidence/*.stdout.txt
+            migration-evidence/*.stderr.txt
+          if-no-files-found: warn
+          retention-days: 7
