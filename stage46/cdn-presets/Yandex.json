@@ -1,0 +1,30 @@
+[
+  {
+    "hostname": "ya.ru",
+    "ips": []
+  },
+  {
+    "hostname": "yandex.ru",
+    "ips": []
+  },
+  {
+    "hostname": "yastatic.net",
+    "ips": []
+  },
+  {
+    "hostname": "avatars.mds.yandex.net",
+    "ips": []
+  },
+  {
+    "hostname": "mc.yandex.ru",
+    "ips": []
+  },
+  {
+    "hostname": "yabs.yandex.ru",
+    "ips": []
+  },
+  {
+    "hostname": "favicon.yandex.net",
+    "ips": []
+  }
+]

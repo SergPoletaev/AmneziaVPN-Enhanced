@@ -1,0 +1,26 @@
+[
+  {
+    "hostname": "mail.ru",
+    "ips": []
+  },
+  {
+    "hostname": "portal.mail.ru",
+    "ips": []
+  },
+  {
+    "hostname": "img.imgsmail.ru",
+    "ips": []
+  },
+  {
+    "hostname": "imgs2.imgsmail.ru",
+    "ips": []
+  },
+  {
+    "hostname": "home.imgsmail.ru",
+    "ips": []
+  },
+  {
+    "hostname": "stat.radar.imgsmail.ru",
+    "ips": []
+  }
+]

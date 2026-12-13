@@ -18,6 +18,7 @@ type Options struct {
  SourceIPv4 string // selected and verified by the service, required for native TUN
  DirectDNS, VPNDNS string // literal IPv4, not system DNS/hostname
  Direct, VPNOnly []string // canonical Xray full:/domain: rules
+ DefaultDirect bool // explicit forward-only policy
 }
 
 func obj(v any) map[string]any {m,_:=v.(map[string]any);return m}
@@ -123,6 +124,7 @@ func Compile(native []byte,opt Options)([]byte,error){
  if opt.NativeTUN && (!ipv4(opt.SourceIPv4)||!net.ParseIP(opt.SourceIPv4).IsGlobalUnicast()||net.ParseIP(opt.SourceIPv4).IsLinkLocalUnicast()){return nil,fmt.Errorf("native TUN requires a verified uplink source")}
  if !opt.NativeTUN&&opt.SourceIPv4!=""{return nil,fmt.Errorf("source binding requires native TUN")}
  if e:=domainRules(opt.Direct);e!=nil{return nil,e};if e:=domainRules(opt.VPNOnly);e!=nil{return nil,e}
+ if opt.DefaultDirect&&(len(opt.VPNOnly)==0||len(opt.Direct)!=0){return nil,fmt.Errorf("forward-only requires a nonempty VPN list and no direct list")}
  if e:=uniqueJSON(native);e!=nil{return nil,e}
  var n map[string]any
  if e:=json.Unmarshal(native,&n);e!=nil{return nil,e}
@@ -165,9 +167,11 @@ func Compile(native []byte,opt Options)([]byte,error){
    dnsServers=append(dnsServers,dnsEntry(group.ip,group.dnsTag,domains))
   }
  }
- dnsServers=append(dnsServers,dnsEntry(opt.VPNDNS,"vopren-dns-vpn",all))
+ defaultIP,defaultDNS,defaultOut:=opt.VPNDNS,"vopren-dns-vpn","vopren-vpn"
+ if opt.DefaultDirect{defaultIP,defaultDNS,defaultOut=opt.DirectDNS,"vopren-dns-direct","vopren-direct"}
+ dnsServers=append(dnsServers,dnsEntry(defaultIP,defaultDNS,all))
  unknownFake:=rule("vopren-tun-socks","vopren-block");unknownFake["ip"]=[]string{"198.18.0.0/15"}
- fallback:=rule("vopren-tun-socks","vopren-vpn");fallback["network"]="tcp,udp"
+ fallback:=rule("vopren-tun-socks",defaultOut);fallback["network"]="tcp,udp"
  rules=append(rules,unknownFake,fallback)
  // Direct traffic must resolve using the selected DNS, never OS fallback.
  // Block local, private, synthetic and other non-public ranges here;

@@ -3,6 +3,9 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Benchmark-Core.ps1')
 if($SelfTest){
     if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'CI self-test only'}
+    $sample=Summarize-Timing @([pscustomobject]@{duration_ms=10},[pscustomobject]@{duration_ms=30},[pscustomobject]@{duration_ms=$null}) 'duration_ms'
+    if($sample.samples -ne 2 -or $sample.median_ms -ne 20 -or $sample.max_ms -ne 30){throw 'Timing summary invalid'}
+    if($null -ne (Get-TimingField @{dnsStart=-1;dnsEnd=-1} 'dnsStart' 'dnsEnd')){throw 'Unavailable DNS reported as zero'}
     $uri=[Uri]$FixtureUrl
     if($uri.Scheme -ne 'http' -or $uri.Host -ne '127.0.0.1'){throw 'Local fixture only'}
     try{
@@ -16,7 +19,8 @@ if($SelfTest){
         if((Get-SuiteKey @('b','a') 2) -ne (Get-SuiteKey @('a','b') 2) -or (Get-SuiteKey @('a','b') 1) -eq (Get-SuiteKey @('a','b') 2)){throw 'Suite comparison invalid'}
         $identity=Get-ClientIdentity
         if(!$identity.ContainsKey('version') -or !$identity.ContainsKey('client_sha256')){throw 'Identity schema invalid'}
-        Write-Host 'Chrome CDP public-resource counting, intentional 404, image loading, transfer metrics and comparison guards passed.'
+        if(@($r.resources|Where-Object {$_.timings.duration_ms.samples -gt 0 -and $_.encoded_bytes -gt 0}).Count -lt 1){throw 'No completed per-resource timings'}
+        Write-Host 'Chrome CDP counts, images, transfer, per-host timings and comparison guards passed.'
     }finally{Stop-BenchmarkChrome}
     return
 }
@@ -24,8 +28,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=[Windows.Forms.Form]::new()
-$form.Text='VoPreN Routing Benchmark 3 — RC11 / RC14'
-$form.ClientSize=[Drawing.Size]::new(760,690)
+$form.Text='VoPreN Routing Benchmark 4 — RC11 / RC15 / RC16'
+$form.ClientSize=[Drawing.Size]::new(760,750)
 $form.StartPosition='CenterScreen'
 $form.Font=[Drawing.Font]::new('Segoe UI',10)
 $form.AutoScroll=$true
@@ -42,13 +46,16 @@ $sites=[Windows.Forms.CheckedListBox]::new();$sites.CheckOnClick=$true;$sites.Se
 $urls=@('https://ya.ru/','https://www.ozon.ru/','https://www.avito.ru/','https://www.gosuslugi.ru/','https://www.sberbank.ru/','https://vk.com/','https://www.wildberries.ru/','https://mail.ru/','https://rutube.ru/','https://github.com/','https://www.youtube.com/','https://chatgpt.com/')
 foreach($url in $urls){[void]$sites.Items.Add($url,$true)}
 [void](Label 'Версия VoPreN (укажите вручную)' 16 380 330 24)
-$version=Combo @('RC11','RC14','Другая / оригинальная') 16 406 410
+$version=Combo @('RC16','RC15','RC14','RC11','Другая / оригинальная') 16 406 410
 [void](Label 'Повторов на сайт' 446 380 298 24)
 $repeat=Combo @('1','2','3') 446 406 298
-$run=Button 'Выполнить проверку' 16 450 240
-$open=Button 'Открыть папку отчёта' 270 450 240
-$status=Label 'Готово. Начните с режима 1.' 16 500 728 80
-[void](Label 'Отчёт содержит публичные имена хостов, количество ресурсов, ошибки, время и признаки выбранного маршрута. Не содержит IP-адресов, cookies, заголовков, URL-параметров или содержимого страниц. Маршрут Windows — косвенный признак, не доказательство обхода VPN.' 16 586 728 88)
+[void](Label 'Маршрутизация (отметка оператора)' 16 443 728 24)
+$policy=Combo @('Не указано','Обычная','Динамические домены и маски') 16 468 410
+$focus=[Windows.Forms.CheckBox]::new();$focus.Text='Отдельный замер';$focus.SetBounds(446,468,298,32);$form.Controls.Add($focus)
+$run=Button 'Выполнить проверку' 16 512 240
+$open=Button 'Открыть папку отчёта' 270 512 240
+$status=Label 'Готово. Начните с режима 1 или выберите отдельный замер.' 16 562 728 80
+[void](Label 'Отчёт содержит публичные имена хостов, количество ресурсов, ошибки, время и признаки выбранного маршрута. Не содержит IP-адресов, cookies, заголовков, URL-параметров или содержимого страниц. Маршрут Windows — косвенный признак, не доказательство обхода VPN.' 16 648 728 88)
 $script:busy=$false
 $script:refs=@{}
 $script:phaseProtocol=$null
@@ -74,17 +81,19 @@ $run.Add_Click({
     $repeats=[int][string]$repeat.SelectedItem
     $key=Get-SuiteKey $chosen $repeats
     $identity=Get-ClientIdentity
+    $focused=$focus.Checked
+    $policyLabel=@('unspecified','static','dynamic')[$policy.SelectedIndex]
     if(!$chosen.Count){$status.Text='Выберите хотя бы один сайт.';return}
-    if($index -ne 0 -and $script:phaseProtocol -ne $proto){$status.Text='Для этого протокола сначала выполните режим 1 в текущем окне.';return}
-    if($index -ne 0 -and ($key -ne $script:suiteKey -or $label -ne $script:clientLabel -or $identity.client_sha256 -ne $script:clientIdentity.client_sha256)){$status.Text='Изменились сайты, повторы или клиент. Начните новый цикл с режима 1.';return}
-    if($index -ge 2 -and !$script:done.ContainsKey('full_tunnel')){$status.Text='Сначала полностью выполните режим 2.';return}
-    if($index -eq 3 -and !$script:done.ContainsKey('direct_exceptions')){$status.Text='Сначала полностью выполните режим 3.';return}
+    if(!$focused -and $index -ne 0 -and $script:phaseProtocol -ne $proto){$status.Text='Для этого протокола сначала выполните режим 1 в текущем окне.';return}
+    if(!$focused -and $index -ne 0 -and ($key -ne $script:suiteKey -or $label -ne $script:clientLabel -or $identity.client_sha256 -ne $script:clientIdentity.client_sha256)){$status.Text='Изменились сайты, повторы или клиент. Начните новый цикл с режима 1.';return}
+    if(!$focused -and $index -ge 2 -and !$script:done.ContainsKey('full_tunnel')){$status.Text='Сначала полностью выполните режим 2.';return}
+    if(!$focused -and $index -eq 3 -and !$script:done.ContainsKey('direct_exceptions')){$status.Text='Сначала полностью выполните режим 3.';return}
     if([Windows.Forms.MessageBox]::Show('Режим VoPreN уже выставлен? Во время теста не переключайте VPN. Будут открыты только выбранные публичные сайты и два сервиса определения IP.','Подтверждение','YesNo','Question') -ne 'Yes'){return}
-    $script:busy=$true;$run.Enabled=$false;$mode.Enabled=$false;$protocol.Enabled=$false;$sites.Enabled=$false;$version.Enabled=$false;$repeat.Enabled=$false
+    $script:busy=$true;$run.Enabled=$false;$mode.Enabled=$false;$protocol.Enabled=$false;$sites.Enabled=$false;$version.Enabled=$false;$repeat.Enabled=$false;$focus.Enabled=$false;$policy.Enabled=$false
     try{
-        if($index -eq 0){
+        if($index -eq 0 -or $focused){
             $script:refs=@{};$script:phaseProtocol=$proto;$script:suiteKey=$key;$script:clientLabel=$label;$script:clientIdentity=$identity;$script:suiteId=[Guid]::NewGuid().ToString('N');$script:done=@{}
-            $script:DirectInterfaces=@(Get-NetRoute -DestinationPrefix @('0.0.0.0/0','::/0') -ErrorAction SilentlyContinue|Select-Object -ExpandProperty InterfaceIndex -Unique)
+            $script:DirectInterfaces=if($index -eq 0){@(Get-NetRoute -DestinationPrefix @('0.0.0.0/0','::/0') -ErrorAction SilentlyContinue|Select-Object -ExpandProperty InterfaceIndex -Unique)}else{@()}
         }
         $phase=@('baseline','full_tunnel','direct_exceptions','reconnected')[$index]
         $script:runIdentity=[Guid]::NewGuid().ToString('N')
@@ -97,9 +106,9 @@ $run.Add_Click({
             $ref=$script:refs[$hostName]
             if($index -eq 0){$ref.direct=$ip}
             if($index -eq 1){$ref.vpn=$ip}
-            $egress[$hostName]=if($index -eq 0){if($ip){'reference_recorded'}else{'unavailable'}}else{Get-EgressComparison $ip $ref.direct $ref.vpn}
+            $egress[$hostName]=if($focused -and $index -ne 0){if($ip){'no_reference'}else{'unavailable'}}elseif($index -eq 0){if($ip){'reference_recorded'}else{'unavailable'}}else{Get-EgressComparison $ip $ref.direct $ref.vpn}
         }
-        Write-Result ([ordered]@{schema=2;benchmark_version=3;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;client=$identity;repeats=$repeats;sites=@($chosen|ForEach-Object {Get-PublicHost $_});kind='phase';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;egress=$egress;reference_check='same endpoints compared in memory; changed exit not proof of selected VPN server'})
+        Write-Result ([ordered]@{schema=2;benchmark_version=4;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;client=$identity;repeats=$repeats;sites=@($chosen|ForEach-Object {Get-PublicHost $_});kind='phase';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;egress=$egress;reference_check='same endpoints compared in memory; changed exit not proof of selected VPN server'})
         Start-BenchmarkChrome
         $i=0
         for($sample=1;$sample -le $repeats;$sample++){
@@ -107,13 +116,13 @@ $run.Add_Click({
                 $i++;$status.Text="Проверка $i из $($chosen.Count*$repeats): $(Get-PublicHost $url)"
                 [Windows.Forms.Application]::DoEvents()
                 $result=Test-Page $url
-                Write-Result ([ordered]@{schema=2;benchmark_version=3;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;sample=$sample;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
+                Write-Result ([ordered]@{schema=2;benchmark_version=4;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;sample=$sample;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
             }
         }
-        Write-Result ([ordered]@{schema=2;benchmark_version=3;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;kind='phase_complete';client_label=$label;protocol=$proto;phase=$phase;page_count=$i;utc=[DateTime]::UtcNow.ToString('o')})
+        Write-Result ([ordered]@{schema=2;benchmark_version=4;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;kind='phase_complete';client_label=$label;protocol=$proto;phase=$phase;page_count=$i;utc=[DateTime]::UtcNow.ToString('o')})
         $script:done[$phase]=$true
         $status.Text="Режим завершён: $phase. Отчёт сохранён. Не закрывайте окно между режимами; выберите следующий."
     }catch{$status.Text='Ошибка запуска или записи отчёта. Проверьте наличие Chrome и доступ к папке.'}
-    finally{Stop-BenchmarkChrome;$script:busy=$false;$run.Enabled=$true;$mode.Enabled=$true;$protocol.Enabled=$true;$sites.Enabled=$true;$version.Enabled=$true;$repeat.Enabled=$true}
+    finally{Stop-BenchmarkChrome;$script:busy=$false;$run.Enabled=$true;$mode.Enabled=$true;$protocol.Enabled=$true;$sites.Enabled=$true;$version.Enabled=$true;$repeat.Enabled=$true;$focus.Enabled=$true;$policy.Enabled=$true}
 })
 try{[void]$form.ShowDialog()}finally{Stop-BenchmarkChrome;$form.Dispose()}

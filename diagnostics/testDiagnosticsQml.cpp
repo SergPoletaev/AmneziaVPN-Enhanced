@@ -56,12 +56,15 @@ ApplicationWindow { width: 380; height: 530; visible: true }
   QVERIFY2(dialog,qPrintable(component.errorString()));
   QVERIFY(QMetaObject::invokeMethod(dialog.data(),"open"));
   QTRY_VERIFY(dialog->property("opened").toBool());
-  auto *surface=dialog->findChild<QObject*>("diagnosticsSurface");
+  // Egress owns nested dialogs. Resolve only this dialog's controls.
+  const QString prefix=dialog->property("objectName").toString();
+  QVERIFY(!prefix.isEmpty());
+  auto *surface=dialog->findChild<QObject*>(prefix+"Surface");
   QVERIFY(surface);
   QCOMPARE(surface->property("color").value<QColor>(),QColor("#18181B"));
-  auto *closeAction=dialog->findChild<QObject*>("diagnosticsClose");
+  auto *closeAction=dialog->findChild<QObject*>(prefix+"Close");
   QVERIFY(closeAction);
-  auto *viewport=dialog->findChild<QObject*>("diagnosticsViewport");
+  auto *viewport=dialog->findChild<QObject*>(prefix+"Viewport");
   QVERIFY(viewport);
   QTRY_VERIFY(viewport->property("height").toReal()>0);
   QVERIFY(dialog->property("height").toReal()<=win->height());

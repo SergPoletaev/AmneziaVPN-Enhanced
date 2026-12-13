@@ -17,7 +17,7 @@ Dialog {
     padding: 16
     spacing: 10
     background: Rectangle {
-        objectName: "diagnosticsSurface"
+        objectName: "qualityDiagnosticsSurface"
         color: AmneziaStyle.color.bgSurface
         radius: 16
         border.width: 1
@@ -49,7 +49,7 @@ Dialog {
         implicitHeight: closeAction.implicitHeight + 16
         ButtonType {
             id: closeAction
-            objectName: "diagnosticsClose"
+            objectName: "qualityDiagnosticsClose"
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 12
@@ -98,7 +98,7 @@ Dialog {
     }
     contentItem: Flickable {
         id: viewport
-        objectName: "diagnosticsViewport"
+        objectName: "qualityDiagnosticsViewport"
         clip: true
         contentWidth: width
         contentHeight: panel.implicitHeight

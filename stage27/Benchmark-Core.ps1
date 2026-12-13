@@ -104,6 +104,25 @@ function Get-PublicHost([string]$url){
     try{$u=[Uri]$url;if($u.Scheme -in @('http','https')){return $u.IdnHost.ToLowerInvariant()}}catch{}
     return ''
 }
+function Get-TimingDelta($begin,$end){
+    if($null -eq $begin -or $null -eq $end){return $null}
+    $v=([double]$end-[double]$begin)*1000
+    if($v -ge 0 -and $v -le 120000){return [Math]::Round($v,1)}
+    return $null
+}
+function Get-TimingField($timing,[string]$begin,[string]$end){
+    if(!$timing -or $null -eq $timing.$begin -or $null -eq $timing.$end){return $null}
+    $a=[double]$timing.$begin;$b=[double]$timing.$end
+    if($a -lt 0 -or $b -lt $a -or $b-$a -gt 120000){return $null}
+    return [Math]::Round($b-$a,1)
+}
+function Summarize-Timing($rows,[string]$field){
+    $v=@($rows|ForEach-Object {$_.$field}|Where-Object {$null -ne $_}|Sort-Object)
+    if(!$v.Count){return @{samples=0;median_ms=$null;max_ms=$null}}
+    $mid=[int][Math]::Floor($v.Count/2)
+    $median=if($v.Count%2){$v[$mid]}else{([double]$v[$mid-1]+[double]$v[$mid])/2}
+    return @{samples=$v.Count;median_ms=[Math]::Round($median,1);max_ms=$v[-1]}
+}
 function Track-Event($m) {
     if(!$m.method){return}
     $p=$m.params
@@ -116,9 +135,10 @@ function Track-Event($m) {
                 $old=$script:Requests[$key];$old.status=[int]$p.redirectResponse.status
                 $old.remote_ip=[string]$p.redirectResponse.remoteIPAddress
                 $old.finished=$true
+                $old.duration_ms=Get-TimingDelta $old.start_timestamp $p.timestamp
                 $script:Requests[$key+'-redirect-'+$script:Requests.Count]=$old
             }
-            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null;http_protocol='unknown';encoded_bytes=$null}
+            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null;http_protocol='unknown';encoded_bytes=$null;start_timestamp=$p.timestamp;duration_ms=$null;dns_ms=$null;connect_ms=$null;tls_ms=$null;response_wait_ms=$null;download_ms=$null;response_timestamp=$null}
         }
         'Network.responseReceived' {
             $key=[string]$p.requestId
@@ -127,6 +147,11 @@ function Track-Event($m) {
             $entry.kind=[string]$p.type
             $entry.status=[int]$p.response.status
             $entry.remote_ip=[string]$p.response.remoteIPAddress
+            $entry.response_timestamp=$p.timestamp
+            $entry.dns_ms=Get-TimingField $p.response.timing 'dnsStart' 'dnsEnd'
+            $entry.connect_ms=Get-TimingField $p.response.timing 'connectStart' 'connectEnd'
+            $entry.tls_ms=Get-TimingField $p.response.timing 'sslStart' 'sslEnd'
+            $entry.response_wait_ms=Get-TimingField $p.response.timing 'sendEnd' 'receiveHeadersStart'
             if([string]$p.response.protocol -match '^(http/1\.[01]|h2|h3(?:-[0-9]+)?|quic)$'){$entry.http_protocol=[string]$p.response.protocol}
             if($p.response.timing -and $p.response.timing.receiveHeadersEnd -ge 0){
                 $entry.ttfb_ms=[Math]::Round([double]$p.response.timing.receiveHeadersEnd,1)
@@ -136,6 +161,8 @@ function Track-Event($m) {
             $key=[string]$p.requestId
             if($script:Requests.ContainsKey($key)){
                 $entry=$script:Requests[$key];$entry.finished=$true
+                $entry.duration_ms=Get-TimingDelta $entry.start_timestamp $p.timestamp
+                $entry.download_ms=Get-TimingDelta $entry.response_timestamp $p.timestamp
                 if($null -ne $p.encodedDataLength -and [double]$p.encodedDataLength -ge 0){$entry.encoded_bytes=[double]$p.encodedDataLength}
             }
         }
@@ -143,6 +170,7 @@ function Track-Event($m) {
             $key=[string]$p.requestId
             if($script:Requests.ContainsKey($key)){
                 $entry=$script:Requests[$key];$entry.finished=$true
+                $entry.duration_ms=Get-TimingDelta $entry.start_timestamp $p.timestamp
                 $entry.canceled=[bool]$p.canceled
                 $entry.failed=!$entry.canceled
                 # Keep Chromium error category only, not full request URLs or headers.
@@ -238,7 +266,13 @@ function Test-Page([string]$Url){
     }
     $resources=@($rows|Group-Object -Property { $_.host }, { $_.kind }, { $_.route }|ForEach-Object {
         $g=@($_.Group)
-        [ordered]@{host=$g[0].host;kind=$g[0].kind;route_hint=$g[0].route;count=$g.Count;ok=@($g|Where-Object {$_.finished -and !$_.failed -and !$_.canceled -and $_.status -ge 200 -and $_.status -lt 400}).Count;pending=@($g|Where-Object {!$_.finished}).Count;statuses=@($g|Group-Object status|ForEach-Object {[ordered]@{code=[int]$_.Name;count=$_.Count}});http_errors=@($g|Where-Object {$_.status -ge 400}).Count;network_errors=@($g|Where-Object {$_.failed}).Count;errors=@($g|ForEach-Object {$_.error}|Where-Object {$_}|Select-Object -Unique)}
+        $timings=@{}
+        foreach($field in @('duration_ms','dns_ms','connect_ms','tls_ms','response_wait_ms','download_ms')){
+            $timings[$field]=Summarize-Timing $g $field
+        }
+        $completed=@($g|Where-Object {$null -ne $_.encoded_bytes})
+        $groupBytes=if($completed.Count){[double](($completed|Measure-Object encoded_bytes -Sum).Sum)}else{$null}
+        [ordered]@{host=$g[0].host;kind=$g[0].kind;route_hint=$g[0].route;count=$g.Count;timings=$timings;encoded_bytes=$groupBytes;ok=@($g|Where-Object {$_.finished -and !$_.failed -and !$_.canceled -and $_.status -ge 200 -and $_.status -lt 400}).Count;pending=@($g|Where-Object {!$_.finished}).Count;statuses=@($g|Group-Object status|ForEach-Object {[ordered]@{code=[int]$_.Name;count=$_.Count}});http_errors=@($g|Where-Object {$_.status -ge 400}).Count;network_errors=@($g|Where-Object {$_.failed}).Count;errors=@($g|ForEach-Object {$_.error}|Where-Object {$_}|Select-Object -Unique)}
     })
     $documents=@($rows|Where-Object {$_.kind -eq 'Document'}|ForEach-Object {[ordered]@{host=$_.host;status=$_.status;route_hint=$_.route;finished=$_.finished;error=$_.error}})
     $transfers=@($rows|Where-Object {$null -ne $_.encoded_bytes})

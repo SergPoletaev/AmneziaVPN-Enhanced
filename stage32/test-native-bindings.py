@@ -73,6 +73,21 @@ for change in ("insecure","bad-port","empty-id","alternate-download","duplicate"
         out=c.c_void_p()
         assert consume(compile_profile(raw,encode(opts),c.byref(out))) and not out.value,change
 print("Native C profile preflight, ownership, preserved VLESS TLS and rejected options PASS",flush=True)
+if os.environ.get("VOPREN_REQUIRE_DUAL_MODE_COMPILER")=="1":
+    forward=dict(opts,direct=[],vpnOnly=["domain:ru","full:vk.com"],defaultDirect=True)
+    out=c.c_void_p()
+    check(compile_profile(encode(native),encode(forward),c.byref(out)))
+    policy=json.loads(consume(out.value))
+    rules=policy["routing"]["rules"]
+    assert rules[-1]["outboundTag"]=="vopren-direct"
+    assert rules[-2]["outboundTag"]=="vopren-block" and rules[-2]["ip"]==["198.18.0.0/15"]
+    assert any(x.get("domain")==forward["vpnOnly"] and x["outboundTag"]=="vopren-vpn" for x in rules)
+    assert policy["dns"]["servers"][-1]["tag"]=="vopren-dns-direct"
+    assert any(x.get("domains")==forward["vpnOnly"] and x.get("tag")=="vopren-dns-vpn" for x in policy["dns"]["servers"])
+    for bad in [dict(forward,vpnOnly=[]),dict(forward,direct=["domain:ru"])]:
+        out=c.c_void_p()
+        assert consume(compile_profile(encode(native),encode(bad),c.byref(out))) and not out.value
+    print("Native VLESS forward-only policy and matching DNS preflight PASS (no activation)",flush=True)
 if store_setter:
     store_setter=configure_api("vopren_xray_set_stable_store",[c.c_char_p])
     # Preflight only: no Wintun creation or system route mutation.

@@ -1,0 +1,38 @@
+[
+  {
+    "hostname": "vk.com",
+    "ips": []
+  },
+  {
+    "hostname": "vk.ru",
+    "ips": []
+  },
+  {
+    "hostname": "st.vk.ru",
+    "ips": []
+  },
+  {
+    "hostname": "st1-26.vk.ru",
+    "ips": []
+  },
+  {
+    "hostname": "id.vk.ru",
+    "ips": []
+  },
+  {
+    "hostname": "id.vk.com",
+    "ips": []
+  },
+  {
+    "hostname": "api.vk.ru",
+    "ips": []
+  },
+  {
+    "hostname": "stats.vk-portal.net",
+    "ips": []
+  },
+  {
+    "hostname": "akashi.vk-portal.net",
+    "ips": []
+  }
+]
