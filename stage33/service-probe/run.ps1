@@ -7,6 +7,11 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $ServiceExe=(Resolve-Path -LiteralPath $ServiceExe).Path
 $Probe=(Resolve-Path -LiteralPath $Probe).Path
 $Evidence=(Resolve-Path -LiteralPath $Evidence).Path
+$python=(Get-Command python.exe -ErrorAction Stop).Source
+$dnsWorker=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'dns_probe.py')).Path
+# Before mutating network state, validate the exact Python worker and loopback IO.
+& $python -I -u $dnsWorker --self-test
+if ($LASTEXITCODE -ne 0) {throw 'DNS worker preflight failed'}
 $installed=Join-Path $env:ProgramFiles 'AmneziaVPN\AmneziaVPN-service.exe'
 if ($ServiceExe -ne $installed) {throw 'Unexpected service path'}
 $service='AmneziaVPN-service'
@@ -51,11 +56,12 @@ try {
     Start-Sleep -Seconds 2
     if ($process.HasExited) {throw "Installed console service exited before IPC probe: $($process.ExitCode)"}
     Write-Host "Installed console service PID=$($process.Id)"
-    $probeProcess=Start-Process -FilePath $Probe -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-probe.stderr.txt')
+    $workerArgs=@(('"' + $python + '"'), ('"' + $dnsWorker + '"'))
+    $probeProcess=Start-Process -FilePath $Probe -ArgumentList $workerArgs -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-probe.stderr.txt')
     # Two cycles contain multiple independently bounded RPC and DNS calls.
     # Keep the outer watchdog beyond their combined legitimate latency.
     if (!$probeProcess.WaitForExit(180000)) {
-        $probeProcess.Kill()
+        $probeProcess.Kill($true)
         [void]$probeProcess.WaitForExit(5000)
         throw 'Native service probe exceeded total deadline; see last recorded RPC/DNS phase'
     }
@@ -72,7 +78,7 @@ try {
     $env:VOPREN_RC13_LAB_ENABLE=$oldEnable
     $env:VOPREN_RC13_LAB_STORE=$oldStore
     $env:PATH=$oldPath
-    if ($probeProcess -and !$probeProcess.HasExited) { $probeProcess.Kill(); [void]$probeProcess.WaitForExit(5000) }
+    if ($probeProcess -and !$probeProcess.HasExited) { $probeProcess.Kill($true); [void]$probeProcess.WaitForExit(5000) }
     if ($process -and !$process.HasExited) {
         Stop-Process -Id $process.Id -Force
         if (!$process.WaitForExit(10000)) {throw 'Disposable console fixture did not exit; watchdog retained'}

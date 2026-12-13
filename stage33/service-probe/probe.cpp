@@ -6,8 +6,9 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QTextStream>
-#include <QUdpSocket>
-#include <QTcpSocket>
+#include <QProcess>
+#include <QFileInfo>
+#include <QHostAddress>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QEventLoop>
@@ -31,61 +32,41 @@ static bool awaitReply(const QRemoteObjectPendingCall &reply, int ms,
     return ok;
 }
 
-static QByteArray readExact(QTcpSocket &s, qsizetype count)
+// Isolate Windows socket operations from the Qt Remote Objects thread.
+// Even a kernel/driver stall in the DNS worker cannot block the IPC probe.
+static QString dnsQuery(const QString &python, const QString &script,
+                        const QByteArray &name, bool tcp, QTextStream &out)
 {
-    QByteArray out;
+    QProcess process;
+    process.setProgram(python);
+    process.setArguments({QStringLiteral("-I"), QStringLiteral("-u"), script,
+                          QString::fromLatin1(name), tcp ? QStringLiteral("tcp") : QStringLiteral("udp")});
     QElapsedTimer timer; timer.start();
-    while (out.size() < count && timer.elapsed() < 2500) {
-        out += s.read(count - out.size());
-        if (out.size() < count && !s.waitForReadyRead(qMax(1,2500-int(timer.elapsed()))))
-            break;
+    process.start();
+    while (process.state() != QProcess::NotRunning && timer.elapsed() < 5000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
     }
-    return out;
-}
-static QString dnsQuery(const QByteArray &name, bool tcp)
-{
-    QByteArray q = QByteArray::fromHex("432101000001000000000000");
-    for (const auto &part : name.split('.')) {
-        q += char(part.size()); q += part;
+    if (process.state() != QProcess::NotRunning) {
+        out << "DNS worker hard deadline; killing worker" << Qt::endl;
+        process.kill();
+        process.waitForFinished(1000);
+        out << QString::fromUtf8(process.readAllStandardError()) << Qt::endl;
+        return {};
     }
-    q += QByteArray::fromHex("0000010001");
-    const QHostAddress target("169.254.254.2");
-    QByteArray r;
-    if (tcp) {
-        QTcpSocket s;
-        s.connectToHost(target, 53);
-        if (!s.waitForConnected(2500)) return {};
-        QByteArray frame; frame += char(q.size() >> 8); frame += char(q.size()); frame += q;
-        if (s.write(frame) != frame.size()) return {};
-        const QByteArray len = readExact(s, 2);
-        if (len.size()!=2) return {};
-        r=readExact(s, (quint8(len[0])<<8)|quint8(len[1]));
-    } else {
-        QUdpSocket s;
-        s.connectToHost(target,53);
-        if (s.write(q)!=q.size() || !s.waitForReadyRead(2500)) return {};
-        r=s.readAll();
-    }
-    if (r.size()<16 || r.left(2)!=q.left(2) || !(quint8(r[2])&0x80)
-        || (quint8(r[3])&15) || r.mid(4,8)!=QByteArray::fromHex("0001000100000000")) return {};
-    int p=12;
-    auto skip=[&]() {
-        while(p<r.size()) {
-            const int n=quint8(r[p++]);
-            if(!n) return true;
-            if((n&0xc0)==0xc0) { ++p; return p<=r.size(); }
-            if(n>63 || p+n>r.size()) return false;
-            p+=n;
-        }
-        return false;
-    };
-    if(!skip())return {};
-    p+=4;
-    if(!skip() || p+14!=r.size() || r.mid(p,4)!=QByteArray::fromHex("00010001")
-        || r.mid(p+8,2)!=QByteArray::fromHex("0004"))return {};
-    if(quint8(r[p+10])!=198 || (quint8(r[p+11])!=18 && quint8(r[p+11])!=19))return {};
-    return QString("%1.%2.%3.%4").arg(quint8(r[p+10])).arg(quint8(r[p+11]))
-        .arg(quint8(r[p+12])).arg(quint8(r[p+13]));
+    out << "DNS worker elapsed_ms=" << timer.elapsed()
+        << " exit=" << process.exitCode() << " error=" << process.errorString() << Qt::endl;
+    out << QString::fromUtf8(process.readAllStandardError()) << Qt::endl;
+    if (process.error() == QProcess::FailedToStart || process.exitStatus() != QProcess::NormalExit
+        || process.exitCode() != 0)
+        return {};
+    const auto json = QJsonDocument::fromJson(process.readAllStandardOutput());
+    const QString address = json.object().value("address").toString();
+    bool ok = false;
+    const quint32 ip = QHostAddress(address).toIPv4Address(&ok);
+    if (!ok || (ip & 0xfffe0000U) != 0xc6120000U)
+        return {};
+    return address;
 }
 
 int main(int argc,char **argv)
@@ -95,6 +76,13 @@ int main(int argc,char **argv)
        ||qEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"
        ||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced")return 2;
     QTextStream out(stdout);
+    const auto args = app.arguments();
+    if (args.size() != 3 || !QFileInfo(args[1]).isAbsolute() || !QFileInfo(args[1]).isFile()
+        || !QFileInfo(args[2]).isAbsolute() || !QFileInfo(args[2]).isFile()) {
+        out << "Invalid absolute DNS worker paths" << Qt::endl;
+        return 2;
+    }
+    const QString python = args[1], script = args[2];
     out << "IPC fixture boot; connecting to installed console service" << Qt::endl;
     QRemoteObjectNode node;
     if(!node.connectToNode(QUrl("local:local:AmneziaVpnIpcInterface")))return 3;
@@ -131,9 +119,13 @@ int main(int argc,char **argv)
             passed=awaitReply(keep,3000,out,"heartbeat")&&keep.returnValue();
             if(!passed)break;
             out << "DNS fixture " << QString::fromLatin1(domain) << " UDP begin" << Qt::endl;
-            const auto a=dnsQuery(domain,false);
-            out << "DNS fixture UDP completed=" << !a.isEmpty() << " TCP begin" << Qt::endl;
-            const auto b=dnsQuery(domain,true);
+            const auto a=dnsQuery(python,script,domain,false,out);
+            out << "DNS fixture UDP completed=" << !a.isEmpty() << Qt::endl;
+            if(a.isEmpty()) {passed=false;break;}
+            auto tcpKeep=r->xrayKeepAliveOwned(token);
+            if(!awaitReply(tcpKeep,3000,out,"heartbeat-before-tcp")||!tcpKeep.returnValue()) {passed=false;break;}
+            out << "DNS fixture TCP begin" << Qt::endl;
+            const auto b=dnsQuery(python,script,domain,true,out);
             out << "DNS fixture TCP completed=" << !b.isEmpty() << Qt::endl;
             passed=!a.isEmpty()&&a==b&&(!cycle||mappings.value(domain)==a);
             if(!cycle)mappings.insert(domain,a);

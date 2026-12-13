@@ -4,6 +4,11 @@ on:
     branches: [main]
     paths: [ci/rc13-service-request.txt]
   workflow_dispatch:
+    inputs:
+      full_regression:
+        description: Repeat previously passed AWG, route and raw TUN checks
+        type: boolean
+        default: true
 permissions:
   contents: read
   actions: read
@@ -11,17 +16,29 @@ jobs:
   service-session:
     runs-on: windows-latest
     timeout-minutes: 35
+    env:
+      FULL_REGRESSION: ${{ github.event_name == 'workflow_dispatch' && inputs.full_regression }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Test DNS worker before downloading toolchains or installing VPN
+        shell: pwsh
+        run: |
+          python -I -u stage33/service-probe/dns_probe.py --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - uses: actions/checkout@v4
+        if: env.FULL_REGRESSION == 'true'
         with:
           repository: amnezia-vpn/amneziawg-go
           ref: 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
           path: awg-source
           persist-credentials: false
       - uses: actions/setup-go@v5
+        if: env.FULL_REGRESSION == 'true'
         with:
           go-version: '1.25.x'
           cache: false
@@ -38,6 +55,7 @@ jobs:
             }
           }
       - name: Compile isolated pinned AWG peer only
+        if: env.FULL_REGRESSION == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory awg-source/cmd/vopren-fixture | Out-Null
@@ -47,9 +65,6 @@ jobs:
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
             if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
           } finally {Pop-Location}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.14'
       - uses: jurplel/install-qt-action@v3
         with:
           version: '6.10.1'
@@ -74,9 +89,25 @@ jobs:
           run-id: 49111867041
           name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
           path: candidate-package
-      - name: Native packet and service cycles, AWG transport, route and uninstall restoration
+      - name: Exact installed native service lifecycle and recovery
         shell: pwsh
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'service-evidence') -ExpectedRun 49111867041 -ExpectedCommit 43b10d3c69b659059f6fe4017a221ca38b9d51e7 -ExpectedArtifact 16676211596 -CandidateVersion rc13 -Extended -LiveRoutes -NativeTunProbe -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe')
+        run: |
+          $params=@{
+            ArtifactDir=(Join-Path $PWD 'candidate-package')
+            EvidenceDir=(Join-Path $PWD 'service-evidence')
+            ExpectedRun=49111867041
+            ExpectedCommit='43b10d3c69b659059f6fe4017a221ca38b9d51e7'
+            ExpectedArtifact=16676211596
+            CandidateVersion='rc13'
+            Extended=$true
+            NativeServiceProbe=(Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe')
+          }
+          if ($env:FULL_REGRESSION -eq 'true') {
+            $params.LiveRoutes=$true
+            $params.NativeTunProbe=$true
+            $params.AwgPeerProbe=(Join-Path $PWD 'awg-peer.exe')
+          }
+          & ./stage7/installer-smoke.ps1 @params
       - uses: actions/upload-artifact@v4
         if: always()
         with:
