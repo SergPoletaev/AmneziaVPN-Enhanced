@@ -424,6 +424,9 @@ try {
         $report.registered_maintenance_checked = $true
         Save-Report
     }
+    $report.pre_purge_processes = @(Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
+    $report.pre_purge_processes | Format-Table | Out-Host
+    Save-Report
     $code = Invoke-Bounded $maintenance '--default-answer --confirm-command purge' 'uninstall' 240
     if ($code -ne 0) { throw 'Maintenance tool purge failed' }
     Wait-ServiceAbsent $service
@@ -437,13 +440,24 @@ try {
         throw 'Installed binary remains after purge'
     }
     $report.no_installed_binaries_after_uninstall = $true
-    if (Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue) { throw 'VPN process remains after purge' }
-    $report.no_processes_after_uninstall = $true
+    # Service removal and process termination are asynchronous on Windows.
+    # Give the original uninstall a bounded grace period; do not kill a
+    # surviving process or convert a genuine uninstall failure into success.
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $remaining = @(Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue)
+        if (!$remaining.Count) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    $remaining = @(Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue)
+    $report.remaining_processes_after_uninstall = @($remaining | Select-Object Id,ProcessName)
+    $report.no_processes_after_uninstall = ($remaining.Count -eq 0)
+    if ($remaining.Count) { $report.remaining_processes_after_uninstall | Format-Table | Out-Host }
     $report.settings_residue_present = (Test-Path 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN') -or
         (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
         (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
     Assert-MigrationMarker 'after candidate uninstall'
-    $report.uninstall = $true
+    $report.uninstall = $report.no_processes_after_uninstall
     if ($Extended) {
         $report.ipc_absent_after_uninstall = Test-ServicePipe $false
         $report.synthetic_settings_retained = ((Get-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -ErrorAction SilentlyContinue).EnhancedSyntheticPreservationTest -eq $testToken)
@@ -451,6 +465,8 @@ try {
             Remove-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest'
         }
     }
+    Save-Report
+    if (!$report.no_processes_after_uninstall) { throw 'VPN process remains after purge (30s grace period; see process IDs)' }
     $report.clean_lifecycle_passed = ($report.clean_install -and $report.service_start -and $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
     $report.passed = ($report.existing_service_guard -and $report.service_start -and
         $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)

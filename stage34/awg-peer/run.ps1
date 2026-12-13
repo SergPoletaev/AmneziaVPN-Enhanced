@@ -49,6 +49,8 @@ function Remove-OwnedFixtureService {
 }
 if ((Invoke-FixtureSc 'query') -ne 1060) {throw 'Fixture service absence not established'}
 $before=Snapshot
+$baselineServicePids=@(Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue | ForEach-Object Id)
+$fixtureProcess=$null
 $dir=Join-Path $env:RUNNER_TEMP ('vopren-awg-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 $peer=$null
@@ -81,6 +83,17 @@ try {
     if ($LASTEXITCODE -ne 0) {throw 'Tunnel service SID setup failed'}
     Start-Service -Name $name
     (Get-Service -Name $name).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
+    # Capture the SCM-owned process before deleting the service. Registration
+    # absence and adapter restoration alone do not prove process exit.
+    $queryEx=@(& "$env:SystemRoot\System32\sc.exe" queryex $name 2>&1)
+    $queryCode=$LASTEXITCODE
+    $pidMatch=[regex]::Match(($queryEx -join "`n"),'(?m)^\s*PID\s*:\s*(\d+)\s*$')
+    if ($queryCode -ne 0 -or !$pidMatch.Success) {throw 'Cannot establish fixture SCM process identity'}
+    $fixturePid=[int]$pidMatch.Groups[1].Value
+    if ($fixturePid -le 0 -or $fixturePid -in $baselineServicePids) {throw 'Invalid fixture process identity'}
+    $fixtureProcess=Get-Process -Id $fixturePid -ErrorAction Stop
+    if ($fixtureProcess.ProcessName -ne 'AmneziaVPN-service') {throw 'Unexpected fixture process image'}
+    Write-Host "AWG fixture SCM PID=$fixturePid"
     $adapter=$null
     for ($i=0;$i -lt 30;$i++) {
         $adapter=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -102,7 +115,13 @@ try {
 } finally {
     $cleanupError=$null
     if ($owned) {
-        try {Remove-OwnedFixtureService}
+        try {
+            Remove-OwnedFixtureService
+            if ($fixtureProcess -and !$fixtureProcess.WaitForExit(30000)) {
+                throw "AWG fixture process did not exit after SCM removal: PID $($fixtureProcess.Id)"
+            }
+            if ($fixtureProcess) {Write-Host "AWG fixture process exited: PID $($fixtureProcess.Id)"}
+        }
         catch {$cleanupError=$_.Exception.Message;Write-Warning $cleanupError}
     }
     if ($peer -and !$peer.HasExited) {Stop-Process -Id $peer.Id -Force;[void]$peer.WaitForExit(5000)}
@@ -120,4 +139,6 @@ for ($i=0;$i -lt 20;$i++) {
     Start-Sleep -Seconds 1
 }
 if ((Invoke-FixtureSc 'query') -ne 1060 -or (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue) -or (Snapshot) -ne $before) {throw 'AWG fixture restoration failed'}
-Write-Host 'AWG fixture service, route and DNS restoration PASS'
+$unexpected=@(Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue | Where-Object {$_.Id -notin $baselineServicePids})
+if ($unexpected.Count) {throw "Unexpected service process after AWG fixture: $($unexpected.Id -join ',')"}
+Write-Host 'AWG fixture service, route, DNS and process restoration PASS'
