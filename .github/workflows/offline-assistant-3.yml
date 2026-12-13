@@ -1,0 +1,70 @@
+name: VoPreN Offline Assistant 3 — unified validated kit
+on:
+  push:
+    branches: [main]
+    paths: [ci/offline-assistant-3-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kit:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49157052128
+          name: VoPreN-Routing-Benchmark
+          path: kit/Benchmark
+      - name: Verify archived components and assemble kit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($dir in @('kit/Benchmark')){
+            foreach($line in Get-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt')){
+              if($line -notmatch '^([a-fA-F0-9]{64})  ([^/\\:]+)$'){throw 'Invalid component manifest'}
+              $hash=$Matches[1];$name=$Matches[2]
+              if((Get-FileHash -LiteralPath (Join-Path $dir $name)).Hash -ine $hash){throw "Component mismatch: $name"}
+            }
+          }
+          # Only update the already validated Benchmark's release label.
+          $benchmark='kit/Benchmark/Benchmark.ps1'
+          $text=[IO.File]::ReadAllText((Resolve-Path $benchmark).Path)
+          if(!$text.Contains("'RC11','RC14','Другая / оригинальная'")){throw 'Benchmark label anchor missing'}
+          $text=$text.Replace("'RC11','RC14','Другая / оригинальная'","'RC11','RC14','RC15','Другая / оригинальная'").Replace('RC11 / RC14','RC11 / RC14 / RC15')
+          [IO.File]::WriteAllText((Resolve-Path $benchmark).Path,$text,[Text.UTF8Encoding]::new($true))
+          $tokens=$null;$errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $benchmark).Path,[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw ($errors|Out-String)}
+          Get-ChildItem kit/Benchmark -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content kit/Benchmark/SHA256SUMS.txt -Encoding ascii
+          foreach($name in @('START.cmd','Assistant.ps1','Common.ps1','README-RU.txt')){Copy-Item (Join-Path stage44 $name) kit/}
+      - name: Validate PowerShell 5.1 and 32 readiness cases
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in Get-ChildItem stage44 -Filter *.ps1){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          & ./stage44/Test-Assistant.ps1
+          . ./kit/Common.ps1
+          $c=Get-Checks
+          if($c.rollback_ok -or $c.candidate_ok){throw 'Packaged readiness mismatch'}
+          & ./kit/Assistant.ps1 -SelfTest
+      - name: Generate full kit checksums
+        shell: pwsh
+        run: |
+          $root=(Resolve-Path kit).Path
+          Get-ChildItem kit -Recurse -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($root,$_.FullName))" } | Set-Content kit/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoPreN-RC15-Offline-Assistant-3
+          path: kit/
+          if-no-files-found: error
+          retention-days: 7

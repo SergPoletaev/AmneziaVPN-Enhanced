@@ -9,3 +9,7 @@
 - Stage43 migration reuses the archived RC11 installer (run 48973598888, artifact 16617831671, SHA256 623902e88ad7ec1177fd1b4110b1f2a5d880e09f577adf53c4635b2e10feb699) and new RC15 from the same run. Exact RC11 rollback is part of installed test, not a second build.
 - If gates pass, pin actual RC15 hash and generate matching read-only Offline Assistant with separate EXE selection and Benchmark 3. Keep RC11 running until then. The existing RC14 Offline Assistant is not RC15 approval.
 - Prior RC11 operator report confirms genuine Premium connectivity; no real keys, profiles or private network data in public CI. Real subscription migration is not demonstrated by the synthetic registry marker.
+
+
+## RC15 integrated gate PASS
+Run 49159095135, all three jobs success. Artifact 16695849480 SHA256 c70e58b2b52ea277fa3dbce085f11eb5d0d9088601337f553fcb04b26199bf8e. Evidence 16695889661. Installed job 151234272285 verified actual local AWG encrypted/direct marker paths both split modes, lease expiry 30412 ms, replacement, 50k routes, native VLESS refusal with no token and unchanged network, exact RC11 client/service rollback, preserved synthetic registry marker. Real subscription restore, public egress and working-PC approval explicitly false. Stage44 Offline Assistant 3 pins RC15, allows independent EXE selection, preserves original as optional fallback, includes local manual acceptance/rollback guide and Benchmark 3 RC15 label. No RC14 emergency EXE shipped as RC15 repair. No VPN rebuild. Packaging/GUI validation pending.
