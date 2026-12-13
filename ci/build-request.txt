@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc15-controlled-pilot-native-vless-disabled-integrated-rc11-rollback
+request=2026-12-14-rc16-diagnostics-theme-start-error-awg-readiness-and-rc15-rollback
