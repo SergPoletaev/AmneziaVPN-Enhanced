@@ -1,0 +1,58 @@
+name: RC13 official client migration and rollback (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc13-migration-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rehearsal:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate rehearsal and installer scripts
+        shell: pwsh
+        run: |
+          foreach ($path in @('stage35/migration-rehearsal.ps1','stage7/installer-smoke.ps1')) {
+            $tokens=$null
+            $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0) { $errors | Format-List | Out-Host; throw "Invalid script: $path" }
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
+          path: candidate-package
+          run-id: 49111867041
+          github-token: ${{ github.token }}
+      - name: Verify exact RC13 before downloading official rollback
+        shell: pwsh
+        run: |
+          $exe='candidate-package/VoPreN_1.0.0-rc13_WINDOWS-X64_VM-ONLY.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'db2e46676b8e5f675012866bc9cdb96c270a93893cd2ecfb1f10ac7b71ae5e18') {throw 'RC13 checksum mismatch'}
+      - name: Retrieve pinned signed official installer
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --retry 2 --output official.exe https://github.com/amnezia-vpn/amnezia-client/releases/download/5.1.1.10/AmneziaVPN_5.1.1.10_windows_x64.exe
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          if ((Get-FileHash -LiteralPath official.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '58ecdebd470cf74b5db081d18f0ab310d618b17f6defb55ce07804493c129d19') {throw 'Official installer SHA256 mismatch'}
+          if ((Get-AuthenticodeSignature -LiteralPath official.exe).Status -ne 'Valid') {throw 'Official installer signature invalid'}
+      - name: Rehearse official to RC13 and restore original client and service
+        shell: pwsh
+        run: ./stage35/migration-rehearsal.ps1 -OriginalInstaller ./official.exe -ArtifactDir ./candidate-package -EvidenceDir ./migration-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC13-official-migration-evidence
+          path: |
+            migration-evidence/migration-report.json
+            migration-evidence/enhanced-smoke/smoke-report.json
+            migration-evidence/*.stdout.txt
+            migration-evidence/*.stderr.txt
+          if-no-files-found: warn
+          retention-days: 7
