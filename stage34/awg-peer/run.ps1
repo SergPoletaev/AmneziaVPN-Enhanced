@@ -33,7 +33,10 @@ try {
     if (!(Test-Path -LiteralPath $path)) {throw 'Local AWG peer not ready'}
     $cfg=(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json).config
     Remove-Item -LiteralPath $path -Force
-    if (!$cfg.StartsWith('[Interface]') -or $cfg.Contains('"') -or $cfg -notmatch '(?m)^Endpoint = 127\.0\.0\.1:([0-9]{1,5})
+    if (!$cfg.StartsWith('[Interface]') -or $cfg.Contains('"') -or $cfg -notmatch '(?m)^Endpoint = 127\.0\.0\.1:([0-9]{1,5})$') {throw 'Unexpected fixture config'}
+    $port=[int]$Matches[1]
+    if ($port -lt 1 -or $port -gt 65535) {throw 'Invalid dynamic UDP port'}
+    if (!(Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $peer.Id)) {throw 'UDP endpoint not owned by fixture process'}
     # Same executable and tunneldaemon invocation used by upstream.
     # Only the fixture subnet is installed, never default routes or DNS.
     $command='"'+$ServiceExe+'" tunneldaemon "'+$cfg+'"'
@@ -75,56 +78,6 @@ try {
         $log=Join-Path $Evidence $file
         if (Test-Path -LiteralPath $log) {Get-Content -LiteralPath $log -Tail 20 | Out-Host}
     }
-    if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-}
-for ($i=0;$i -lt 20;$i++) {
-    if (!(Get-Service -Name $name -ErrorAction SilentlyContinue) -and !(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue) -and (Snapshot) -eq $before) {break}
-    Start-Sleep -Seconds 1
-}
-if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue) -or (Snapshot) -ne $before) {throw 'AWG fixture restoration failed'}
-Write-Host 'AWG fixture service, route and DNS restoration PASS'
-) {throw 'Unexpected fixture config'}
-    $port=[int]$Matches[1]
-    if ($port -lt 1 -or $port -gt 65535) {throw 'Invalid dynamic UDP port'}
-    if (!(Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $peer.Id)) {throw 'UDP endpoint not owned by fixture process'}
-    # Same executable and tunneldaemon invocation used by upstream.
-    # Only the fixture subnet is installed, never default routes or DNS.
-    $command='"'+$ServiceExe+'" tunneldaemon "'+$cfg+'"'
-    $null=New-Service -Name $name -BinaryPathName $command -StartupType Manual -DisplayName 'VoPreN disposable AWG fixture'
-    $owned=$true
-    $cfg=$null;$command=$null
-    $watchdogCode='Start-Sleep -Seconds 120; Stop-Service -Name ''AmneziaWGTunnel$AmneziaVPN'' -Force -ErrorAction SilentlyContinue; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
-    $watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
-    & sc.exe sidtype $name unrestricted | Out-Host
-    if ($LASTEXITCODE -ne 0) {throw 'Tunnel service SID setup failed'}
-    Start-Service -Name $name
-    (Get-Service -Name $name).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
-    $adapter=$null
-    for ($i=0;$i -lt 30;$i++) {
-        $adapter=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($adapter -and $adapter.AddressState -eq 'Preferred') {break}
-        Start-Sleep -Milliseconds 500
-    }
-    if (!$adapter -or $adapter.AddressState -ne 'Preferred') {throw 'AWG tunnel address did not become ready'}
-    $route=Find-NetRoute -RemoteIPAddress '10.253.72.2' | Where-Object {$_.PSObject.Properties.Name -contains 'DestinationPrefix'} | Select-Object -First 1
-    if (!$route -or $route.InterfaceIndex -ne $adapter.InterfaceIndex) {throw 'AWG peer route does not select fixture adapter'}
-    $reply=$null
-    for ($i=0;$i -lt 5;$i++) {
-        try {
-            $reply=Invoke-WebRequest -Uri 'http://10.253.72.2:18080/awg-proof' -TimeoutSec 5 -NoProxy
-            if ($reply.StatusCode -eq 200 -and $reply.Content -match '^AWG-PEER-OK 10\.253\.72\.1:') {break}
-        } catch {Write-Host "AWG local peer attempt $($i+1) not ready"}
-    }
-    if (!$reply -or $reply.StatusCode -ne 200 -or $reply.Content -notmatch '^AWG-PEER-OK 10\.253\.72\.1:') {throw 'Encrypted AWG peer payload not confirmed'}
-    Write-Host 'Actual installed AWG tunnel driver exchanged TCP payload with isolated obfuscated AWG peer PASS'
-} finally {
-    if ($owned) {
-        Stop-Service -Name $name -Force -ErrorAction SilentlyContinue
-        & sc.exe delete $name | Out-Host
-    }
-    if ($peer -and !$peer.HasExited) {Stop-Process -Id $peer.Id -Force;[void]$peer.WaitForExit(5000)}
     if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 }
