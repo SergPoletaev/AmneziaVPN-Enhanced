@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$ServiceExe,
       [Parameter(Mandatory)][string]$Probe,
-      [Parameter(Mandatory)][string]$Evidence)
+      [Parameter(Mandatory)][string]$Evidence,
+      [switch]$ExpectNativeDisabled)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced') {throw 'Disposable runner only'}
@@ -31,6 +32,7 @@ function Snapshot {
 $before=Snapshot
 $crashMode=$env:VOPREN_TEST_SERVICE_CRASH -eq '1'
 $durable=[bool]$env:VOPREN_TEST_FENCE_RECOVERY
+if($ExpectNativeDisabled -and (!$durable -or $crashMode)){throw 'Pilot refusal requires scoped fence inspection and no crash activation'}
 $portable=$null
 if ($env:VOPREN_TEST_PORTABLE_RECOVERY) {$portable=(Resolve-Path -LiteralPath $env:VOPREN_TEST_PORTABLE_RECOVERY).Path; if (!$durable -or !$crashMode) {throw 'Portable recovery requires crash and durable fixture'}}
 $recovery=$null
@@ -39,6 +41,8 @@ $echoPort=0
 $echoScript=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../stage38/loopback.py')).Path
 if ($durable) {$recovery=(Resolve-Path -LiteralPath $env:VOPREN_TEST_FENCE_RECOVERY).Path}
 $crashReport=[ordered]@{requested=$crashMode;active_before_crash=$false;forced_exit=$false;baseline_after_crash=$false;restarted=$false;mappings_recovered=$false;orderly_stop_restored=$false;crash_fail_closed_verified=$false;error=$null}
+$crashReport.native_disabled_requested=[bool]$ExpectNativeDisabled
+$crashReport.native_disabled_verified=$false
 $crashReport.portable_recovery_requested=[bool]$portable
 $crashReport.portable_live_owner_refused=$false
 $crashReport.portable_abandoned_recovered=$false
@@ -162,7 +166,16 @@ try {
         Assert-Echo 'ping'
     }
     Start-LabConsole 'service-console'
-    if ($crashMode) {
+    if ($ExpectNativeDisabled) {
+        Invoke-ServiceProbe 'service-probe' '--native-disabled'
+        Assert-Fence 0
+        Assert-Echo 'ping'
+        if ((Snapshot) -ne $before -or (Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Disabled mode changed network'}
+        foreach($name in @('mapping.lock','mapping.jsonl','mapping.owner')){
+            if(Test-Path -LiteralPath (Join-Path $store $name)){throw 'Disabled mode created native store'}
+        }
+        $crashReport.native_disabled_verified=$true
+    } elseif ($crashMode) {
         Invoke-ServiceProbe 'service-probe-seed' '--crash-seed'
         if (!(Test-Path -LiteralPath $proof -PathType Leaf) -or !(Get-NetAdapter -Name VoPreNDomains -ErrorAction SilentlyContinue) -or $process.HasExited) {throw 'Active native session not established before crash'}
         if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) -or !(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'Active store not established before crash'}
@@ -212,7 +225,7 @@ try {
         Invoke-ServiceProbe 'service-probe'
     }
     if (Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) {throw 'Persistent store still locked'}
-    if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'No mapping journal'}
+    if (!$ExpectNativeDisabled -and !(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'No mapping journal'}
     if ((Snapshot) -ne $before -or (Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Routes or DNS not restored after normal stop'}
     Assert-Fence 0
     Assert-Echo 'ping'

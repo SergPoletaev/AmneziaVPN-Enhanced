@@ -81,7 +81,8 @@ int main(int argc,char **argv)
     const auto args = app.arguments();
     const bool seed = args.size()==5 && args[3]=="--crash-seed";
     const bool recover = args.size()==5 && args[3]=="--crash-recover";
-    if ((args.size() != 3 && !seed && !recover) || !QFileInfo(args[1]).isAbsolute() || !QFileInfo(args[1]).isFile()
+    const bool disabled = args.size()==5 && args[3]=="--native-disabled";
+    if ((args.size() != 3 && !seed && !recover && !disabled) || !QFileInfo(args[1]).isAbsolute() || !QFileInfo(args[1]).isFile()
         || !QFileInfo(args[2]).isAbsolute() || !QFileInfo(args[2]).isFile()) {
         out << "Invalid absolute DNS worker paths" << Qt::endl;
         return 2;
@@ -104,6 +105,15 @@ int main(int argc,char **argv)
     const QString native=QString::fromLatin1(R"({"inbounds":[{"listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"udp":true,"auth":"password","accounts":[{"user":"fixture","pass":"fixture"}]}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.10","port":443,"users":[{"id":"a33ca7b4-59a5-43f0-8dc5-7303fb621e67","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"fixture.example.com","allowInsecure":false}}}]})");
     const QJsonObject opt{{"direct",QJsonArray{"domain:ru","full:vk.com"}},{"vpnOnly",QJsonArray{"full:private.ru"}},{"vpnDNS","198.51.100.53"}};
     auto pre=r->xrayPreflightDomainProfile(native,opt);
+    if(disabled) {
+        if(!awaitReply(pre,5000,out,"pilot-disabled-preflight")||pre.returnValue())return 12;
+        auto start=r->xrayStartDomainOwned(native,opt);
+        if(!awaitReply(start,25000,out,"pilot-disabled-start")||start.returnValue()!=0)return 13;
+        auto current=r->xrayCurrentToken();
+        if(!awaitReply(current,3000,out,"pilot-owner-absent")||current.returnValue()!=0)return 14;
+        out<<"RC15 native VLESS refused even with lab environment; no session token PASS"<<Qt::endl;
+        return 0;
+    }
     if(!awaitReply(pre,5000,out,"preflight")||!pre.returnValue()){out<<"Service preflight rejected fixture"<<Qt::endl;return 5;}
     QHash<QByteArray,QString> mappings;
     if(recover) {

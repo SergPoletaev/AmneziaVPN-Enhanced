@@ -4,7 +4,7 @@ param(
     [long]$ExpectedRun = 48696030921,
     [string]$ExpectedCommit = '6bb49b9623b7ec1f85a9a64b0e1267030eed1b6e',
     [long]$ExpectedArtifact = 16479504396,
-    [ValidateSet('rc3','rc4','rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14')][string]$CandidateVersion = 'rc3',
+    [ValidateSet('rc3','rc4','rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14','rc15')][string]$CandidateVersion = 'rc3',
     [switch]$CleanOnly,
     [switch]$Extended,
     [switch]$LiveRoutes,
@@ -139,13 +139,14 @@ try {
     if ([long]$info.run_id -ne $ExpectedRun -or $info.integration_commit -ne $report.candidate_commit -or $info.signed -ne $false) {
         throw 'Artifact provenance mismatch'
     }
-    if ($CandidateVersion -in @('rc8','rc9','rc10','rc11','rc12','rc13','rc14') -and ($info.production_public_profile_configured -ne $true -or $info.premium_verified -ne $false)) { throw 'RC8 profile metadata mismatch' }
-     $installerName = if ($CandidateVersion -eq "rc14") { "VoPreN_1.0.0-rc14_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc13") { "VoPreN_1.0.0-rc13_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc12") { "VoPreN_1.0.0-rc12_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc11") { "VoPreN_1.0.0-rc11_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc10") { "VoPreN_1.0.0-rc10_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc9") { "Vopren_1.0.0-rc9_WINDOWS-X64_VM-ONLY.exe" } else { "AmneziaVPN-Enhanced_5.1.1.10-${CandidateVersion}_WINDOWS-X64_VM-ONLY.exe" }
+    if ($CandidateVersion -in @('rc8','rc9','rc10','rc11','rc12','rc13','rc14','rc15') -and ($info.production_public_profile_configured -ne $true -or $info.premium_verified -ne $false)) { throw 'RC8 profile metadata mismatch' }
+     $installerName = if ($CandidateVersion -eq "rc15") { "VoPreN_1.0.0-rc15_WINDOWS-X64_PILOT.exe" } elseif ($CandidateVersion -eq "rc14") { "VoPreN_1.0.0-rc14_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc13") { "VoPreN_1.0.0-rc13_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc12") { "VoPreN_1.0.0-rc12_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc11") { "VoPreN_1.0.0-rc11_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc10") { "VoPreN_1.0.0-rc10_WINDOWS-X64_VM-ONLY.exe" } elseif ($CandidateVersion -eq "rc9") { "Vopren_1.0.0-rc9_WINDOWS-X64_VM-ONLY.exe" } else { "AmneziaVPN-Enhanced_5.1.1.10-${CandidateVersion}_WINDOWS-X64_VM-ONLY.exe" }
     $exe = Get-Item -LiteralPath (Join-Path $artifact $installerName)
     $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $line = (Get-Content -Raw -LiteralPath (Join-Path $artifact 'SHA256SUMS.txt')).Trim()
     if ($hash -ne $info.installer_sha256 -or $line -ne "$hash  $($exe.Name)") { throw 'Installer SHA256 mismatch' }
     if ($ExpectedRun -le 0 -or $ExpectedArtifact -le 0 -or $ExpectedCommit -notmatch '^[0-9a-f]{40}$') { throw 'Invalid provenance parameters' }
+    if($CandidateVersion -eq 'rc15' -and ($info.release_channel -cne 'controlled_pilot' -or $info.experimental_native_vless_enabled -ne $false)){throw 'Pilot metadata mismatch'}
     $report.checksum = $true
     $report.installer_sha256 = $hash
     Save-Report
@@ -171,10 +172,10 @@ try {
         (Test-Path -LiteralPath $maintenance) -or $negativeLog -notmatch 'ENHANCED_PREFLIGHT_BLOCKED:|enhanced\.blocked|installation blocked|existing installation will not be removed') {
         throw 'Existing-service guard was not conclusively observed'
     }
-    $expectedRefusal = ($CandidateVersion -in @('rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14') -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
+    $expectedRefusal = ($CandidateVersion -in @('rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14','rc15') -and $negativeLog -match 'ENHANCED_PREFLIGHT_BLOCKED:')
     $report.guard_script_error = ($negativeLog -match 'TypeError|ReferenceError|SyntaxError' -or
         (!$expectedRefusal -and $negativeLog -match 'Exception while loading the component script'))
-    if ($CandidateVersion -in @('rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14') -and (!$expectedRefusal -or
+    if ($CandidateVersion -in @('rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14','rc15') -and (!$expectedRefusal -or
         $negativeLog -match '(?im)\b(?:perform|undo|backup)\s+(?:AmneziaVPN\s+)?operation[:=]|CreateService SUCCESS|Installation finished!|post_uninstall\.cmd')) {
         throw 'RC5 guard did not refuse before all installation operations'
     }
@@ -189,7 +190,7 @@ try {
 
     }
     if ($Extended) {
-        if ($CandidateVersion -notin @('rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14') -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
+        if ($CandidateVersion -notin @('rc5','rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14','rc15') -or $CleanOnly) { throw 'Extended suite requires full RC5 gate' }
         # Only dummy services/files on the disposable runner. Never run the dummy.
         & sc.exe create $tunnel binPath= "$env:SystemRoot\System32\cmd.exe" start= disabled | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Could not create tunnel sentinel' }
@@ -323,13 +324,13 @@ try {
     if ($LiveRoutes) {
         $savedPath = $env:PATH
         try {
-            if (!$report.service_restart -or !$Extended -or $CandidateVersion -notin @('rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14')) { throw 'Live route test requires the RC6 running service' }
+            if (!$report.service_restart -or !$Extended -or $CandidateVersion -notin @('rc6','rc7','rc8','rc9','rc10','rc11','rc12','rc13','rc14','rc15')) { throw 'Live route test requires the RC6 running service' }
             $sourceProbe = Join-Path $artifact 'enhanced_live_routes.exe'
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceProbe).Hash.ToLowerInvariant() -ne $info.ci_probe_sha256) { throw 'CI probe hash mismatch' }
             # Keep the probe outside the installation. Resolve Qt dependencies
             # from the installed client, but never modify its files.
             $env:PATH = "$target;$savedPath"
-            & (Join-Path $PSScriptRoot '../stage12/live-route-test.ps1') -Probe $sourceProbe -WorkingDirectory $target -Report (Join-Path $evidence 'live-route-report.json') -Large:($CandidateVersion -in @('rc9','rc10','rc11','rc12','rc13','rc14'))
+            & (Join-Path $PSScriptRoot '../stage12/live-route-test.ps1') -Probe $sourceProbe -WorkingDirectory $target -Report (Join-Path $evidence 'live-route-report.json') -Large:($CandidateVersion -in @('rc9','rc10','rc11','rc12','rc13','rc14','rc15'))
             $report.live_routes_passed = $true
         } catch {
             $report.live_routes_error = $_.Exception.Message
@@ -342,7 +343,7 @@ try {
     if ($NativeTunProbe) {
         $report.native_tun_probe_passed = $false
         try {
-            if ($CandidateVersion -notin @('rc13','rc14') -or !$report.service_restart) { throw 'Native TUN probe requires exact RC13' }
+            if ($CandidateVersion -notin @('rc13','rc14','rc15') -or !$report.service_restart) { throw 'Native TUN probe requires exact RC13' }
             $dll = Get-Item -LiteralPath (Join-Path $target 'amnezia_xray.dll')
             $wintun = Get-Item -LiteralPath (Join-Path $target 'wintun.dll')
             $probeScript = (Resolve-Path (Join-Path $PSScriptRoot '../stage33/test-installed-native-tun.py')).Path
@@ -367,8 +368,13 @@ try {
     if ($NativeServiceProbe) {
         $report.native_service_probe_passed = $false
         try {
-            if ($CandidateVersion -notin @('rc13','rc14') -or !$report.service_restart) {throw 'Requires installed RC13'}
-            & (Join-Path $PSScriptRoot '../stage33/service-probe/run.ps1') -ServiceExe $serviceExe -Probe $NativeServiceProbe -Evidence $evidence
+            if ($CandidateVersion -notin @('rc13','rc14','rc15') -or !$report.service_restart) {throw 'Requires installed RC13'}
+            & (Join-Path $PSScriptRoot '../stage33/service-probe/run.ps1') -ServiceExe $serviceExe -Probe $NativeServiceProbe -Evidence $evidence -ExpectNativeDisabled:($CandidateVersion -eq 'rc15')
+            if($CandidateVersion -eq 'rc15'){
+                $nativeReport=Get-Content -LiteralPath (Join-Path $evidence 'service-crash-report.json') -Raw | ConvertFrom-Json
+                if($nativeReport.native_disabled_verified -ne $true){throw 'Missing RC15 disabled-native evidence'}
+                $report.pilot_native_disabled_verified=$true
+            }
             $report.native_service_probe_passed = $true
         } catch {
             $report.native_service_probe_error = $_.Exception.Message
@@ -379,7 +385,7 @@ try {
     if ($AwgPeerProbe) {
         $report.awg_peer_probe_passed = $false
         try {
-            if ($CandidateVersion -notin @('rc13','rc14') -or !$report.service_restart) {throw 'Requires installed RC13'}
+            if ($CandidateVersion -notin @('rc13','rc14','rc15') -or !$report.service_restart) {throw 'Requires installed RC13'}
             & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence -OverlayProbe $AwgOverlayProbe
             $report.awg_peer_probe_passed = $true
         } catch {
@@ -420,7 +426,7 @@ try {
         New-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -Value $testToken -PropertyType String -Force | Out-Null
     }
     Assert-MigrationMarker 'after synthetic preservation fixture'
-    if ($CandidateVersion -in @('rc11','rc12','rc13','rc14')) {
+    if ($CandidateVersion -in @('rc11','rc12','rc13','rc14','rc15')) {
         & (Join-Path $PSScriptRoot '../stage29/registered-maintenance.ps1') -Maintenance $maintenance -Evidence (Join-Path $evidence 'registered-maintenance.json')
         $report.registered_maintenance_checked = $true
         Save-Report

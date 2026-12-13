@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc14-integrated-durable-fence-full-candidate
+request=2026-12-13-rc15-controlled-pilot-native-vless-disabled-integrated-rc11-rollback

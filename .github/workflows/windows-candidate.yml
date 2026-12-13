@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py diagnostics/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py diagnostics/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify RC8 public production profile
         if: steps.mode.outputs.package == 'true'
@@ -111,6 +111,7 @@ jobs:
           python3 stage31/integrate.py candidate
           python3 diagnostics/integrate.py candidate
           python3 stage33/integrate.py candidate
+          python3 stage43/integrate.py candidate
           test ! -e candidate/client/core/utils/vlessDirectSnapshot.h
           node stage31/browser/test.mjs
           node --check stage31/browser/popup.mjs
@@ -200,6 +201,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python stage33/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python stage43/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path candidate/client/core/utils/vlessDirectSnapshot.h) { throw 'Stage28 must not be included in RC13' }
       - name: Print source integration report
         shell: pwsh
@@ -244,7 +247,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && needs.audit.outputs.package == 'true'
         with:
-          name: RC14-native-diagnostic-test-evidence
+          name: RC15-native-diagnostic-test-evidence
           path: |
             diagnostics-build/*Test.txt
             diagnostics-build/*Test.xml
@@ -429,8 +432,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'VoPreN_1.0.0-rc14_WINDOWS-X64_VM-ONLY'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC14 - TEST VM ONLY"
+          $name = 'VoPreN_1.0.0-rc15_WINDOWS-X64_PILOT'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC15 - CONTROLLED PILOT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -441,7 +444,7 @@ jobs:
           "$hash  $($exe.Name)" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
           $candidateTree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; production_public_profile_configured = $true; premium_verified = $false; runtime_verified = $false; release_approved = $false }
+          $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; release_channel = 'controlled_pilot'; experimental_native_vless_enabled = $false; working_pc_approved = $false; production_public_profile_configured = $true; premium_verified = $false; runtime_verified = $false; release_approved = $false }
           $probe = Get-Item -LiteralPath deploy/build/client/Release/enhanced_live_routes.exe -ErrorAction Stop
           $info.ci_probe_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $probe.FullName).Hash.ToLowerInvariant()
           Copy-Item -LiteralPath $probe.FullName -Destination "$out/enhanced_live_routes.exe"
@@ -450,7 +453,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info.source_patch_sha256=(Get-FileHash -LiteralPath "$out/source-changes.patch" -Algorithm SHA256).Hash.ToLowerInvariant()
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
-          Copy-Item ../docs/rc14-candidate.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../docs/rc15-pilot.md "$out/READ-ME-FIRST.md"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
           Copy-Item ../stage31/browser "$out/browser-companion" -Recurse
           Copy-Item ../installer/diagnostics "$out/maintenance-observer" -Recurse
@@ -460,7 +463,7 @@ jobs:
         if: needs.audit.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: VoPreN-1.0.0-rc14-Windows-x64-VM-ONLY
+          name: VoPreN-1.0.0-rc15-Windows-x64-PILOT
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -541,7 +544,7 @@ jobs:
       - name: Parse installed runtime probes
         shell: pwsh
         run: |
-          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1','stage33/service-probe/run.ps1')) {
+          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1','stage33/service-probe/run.ps1','stage43/migration.ps1')) {
             $tokens=$null
             $errors=$null
             $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
@@ -560,11 +563,17 @@ jobs:
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
             if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
           } finally {Pop-Location}
-      - name: Download exact RC14 artifact from this run
+      - name: Download exact RC15 artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: VoPreN-1.0.0-rc14-Windows-x64-VM-ONLY
+          name: VoPreN-1.0.0-rc15-Windows-x64-PILOT
           path: candidate-package
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48973598888
+          name: VoPreN-1.0.0-rc11-Windows-x64-VM-ONLY
+          path: rollback-package
       - name: Extract exact compiler and validate source patch against package metadata
         shell: pwsh
         run: |
@@ -605,21 +614,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build overlay-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-      - name: Check installer, native crash fence, AWG overlay and rollback-safe lifecycle on independent clean runner
+      - name: RC11 to RC15, disabled native guard, installed AWG overlay and RC11 rollback
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
         run: |
-          $env:VOPREN_TEST_SERVICE_CRASH='1'
+          $env:VOPREN_TEST_SERVICE_CRASH='0'
           $env:VOPREN_TEST_FENCE_RECOVERY=(Resolve-Path fence-build/Release/vopren_fence_recovery.exe).Path
-          ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc14 -Extended -LiveRoutes -NativeTunProbe -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
+          ./stage43/migration.ps1 -RollbackArtifactDir (Join-Path $PWD 'rollback-package') -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC14-installer-smoke-evidence
+          name: RC15-installer-migration-runtime-evidence
           path: |
             smoke-evidence/*.json
             smoke-evidence/*.txt
+            smoke-evidence/enhanced-smoke/*.json
+            smoke-evidence/enhanced-smoke/*.txt
           if-no-files-found: warn
           retention-days: 7
