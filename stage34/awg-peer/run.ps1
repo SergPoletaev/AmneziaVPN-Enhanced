@@ -93,7 +93,7 @@ try {
     $null=New-Service -Name $name -BinaryPathName $command -StartupType Manual -DisplayName 'VoPreN disposable AWG fixture'
     $owned=$true
     $cfg=$null;$command=$null
-    $watchdogCode='Start-Sleep -Seconds 210; sc.exe stop ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
+    $watchdogCode='Start-Sleep -Seconds 300; sc.exe stop ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
     $watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
     & sc.exe sidtype $name unrestricted | Out-Host
@@ -142,13 +142,16 @@ try {
         $env:PATH="$(Split-Path -Parent $ServiceExe);$oldPath"
         $args=@(('"'+$python+'"'),('"'+$worker+'"'),('"'+$direct.InterfaceAlias+'"'),$direct.IPAddress,"$dnsPort")
         $overlay=Start-Process -FilePath $OverlayProbe -ArgumentList $args -PassThru -RedirectStandardOutput (Join-Path $Evidence 'overlay-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'overlay-probe.stderr.txt')
-        if (!$overlay.WaitForExit(105000)) {
+        if (!$overlay.WaitForExit(180000)) {
             $overlay.Kill($true)
             [void]$overlay.WaitForExit(5000)
             throw 'AWG overlay probe deadline'
         }
         if ($overlay.ExitCode -ne 0) {throw "AWG overlay probe exit $($overlay.ExitCode)"}
-        Write-Host 'Actual installed AWG/Xray overlay passed both split modes'
+        # The underlying encrypted transport must still work after overlay recovery.
+        $afterOverlay=Invoke-WebRequest -Uri 'http://10.253.72.2:18080/awg-proof' -TimeoutSec 5 -NoProxy
+        if ($afterOverlay.StatusCode -ne 200 -or $afterOverlay.Content -notmatch '^AWG-PEER-OK 10\.253\.72\.1:') {throw 'AWG transport failed after overlay recovery'}
+        Write-Host 'Actual installed AWG/Xray overlay passed both split modes, owner expiry and reconnect; AWG transport preserved'
     }
 } catch {
     $fixtureError=$_.Exception.Message

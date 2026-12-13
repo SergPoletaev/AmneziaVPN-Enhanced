@@ -12,6 +12,7 @@
 #include <QEventLoop>
 #include <QThread>
 #include <QHostAddress>
+#include <QNetworkInterface>
 #include "core/utils/domainRouting.h"
 #include "rep_ipc_interface_replica.h"
 
@@ -36,6 +37,22 @@ static bool runCase(const QString &python,const QString &worker,const QString &n
     return p.error()!=QProcess::FailedToStart&&p.exitStatus()==QProcess::NormalExit&&p.exitCode()==0
         &&result.value("name").toString()==name&&result.value("path").toString()==path;
 }
+// The service owns the exclusive 30 s lease.
+static bool waitOverlayAbsent(int ms) {
+    QElapsedTimer timer;timer.start();
+    do {
+        bool found=false;
+        for (const auto &iface:QNetworkInterface::allInterfaces()) {
+            if (iface.humanReadableName().compare("AmneziaDomains",Qt::CaseInsensitive)==0) {
+                found=true;break;
+            }
+        }
+        if(!found)return true;
+        QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+        QThread::msleep(100);
+    } while(timer.elapsed()<ms);
+    return false;
+}
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     QTextStream out(stdout);
@@ -51,10 +68,11 @@ int main(int argc,char **argv) {
     QElapsedTimer timer;timer.start();
     while(r&&!r->isReplicaValid()&&timer.elapsed()<10000)pump();
     if(!r||!r->isReplicaValid())return 4;
-    for(int cycle=0;cycle<2;++cycle) {
+    qint64 expiredToken=0;
+    for(int cycle=0;cycle<3;++cycle) {
         using namespace amnezia;
         domainRouting::Options o;
-        o.mode=cycle==0?RouteMode::VpnAllExceptSites:RouteMode::VpnOnlyForwardSites;
+        o.mode=cycle==1?RouteMode::VpnOnlyForwardSites:RouteMode::VpnAllExceptSites;
         o.rules=QStringList{"*.direct.test"};
         o.direct={directAlias,direct,QStringList{direct}};
         o.tunnel={"AmneziaVPN","10.253.72.1",QStringList{"10.253.72.2"}};
@@ -84,19 +102,57 @@ int main(int argc,char **argv) {
         if(!waitReply(start,25000)||start.returnValue()==0)return 7;
         const qint64 token=start.returnValue();
         bool passed=true;
+        if(cycle==2) {
+            auto staleRenew=r->xrayKeepAliveOwned(expiredToken);
+            passed=expiredToken!=0&&token!=expiredToken
+                &&waitReply(staleRenew,3000)&&!staleRenew.returnValue();
+            auto staleStop=r->xrayStopOwned(expiredToken);
+            passed=passed&&waitReply(staleStop,3000)&&staleStop.returnValue();
+            auto active=r->xrayCurrentToken();
+            passed=passed&&waitReply(active,3000)&&active.returnValue()==token;
+            out<<"Replacement token protected from stale owner="<<passed<<Qt::endl;
+        }
+        QElapsedTimer lastHeartbeat;
         for(const QString &name:{QString("a.direct.test"),QString("b.vpn.test")}){
+            if(!passed)break;
             auto keep=r->xrayKeepAliveOwned(token);
             if(!waitReply(keep,3000)||!keep.returnValue()){passed=false;break;}
+            lastHeartbeat.start();
             const bool useTunnel=(name=="a.direct.test")==(cycle==1);
             if(!runCase(python,worker,name,useTunnel?"tunnel":"direct",direct,out)){passed=false;break;}
+        }
+        if(cycle==1&&passed) {
+            // Simulate a stalled GUI by ceasing heartbeats. Read-only token
+            // RPCs do not renew the lease.
+            out<<"Owner heartbeat deliberately stopped"<<Qt::endl;
+            bool expired=false;
+            while(lastHeartbeat.isValid()&&lastHeartbeat.elapsed()<45000) {
+                auto active=r->xrayCurrentToken();
+                if(!waitReply(active,3000))break;
+                if(active.returnValue()==0){expired=true;break;}
+                if(active.returnValue()!=token)break;
+                QThread::msleep(250);
+            }
+            const qint64 elapsed=lastHeartbeat.elapsed();
+            const bool leaseOk=expired&&elapsed>=25000&&elapsed<48000;
+            const bool removed=leaseOk&&waitOverlayAbsent(10000);
+            out<<"Lease expiry="<<leaseOk<<" elapsed_ms="<<elapsed
+               <<" adapter removed="<<removed<<Qt::endl;
+            if(!removed) {
+                auto cleanup=r->xrayStopOwned(token);
+                waitReply(cleanup,25000);
+                return 9;
+            }
+            expiredToken=token;
+            continue;
         }
         auto stop=r->xrayStopOwned(token);
         const bool stopped=waitReply(stop,25000)&&stop.returnValue();
         auto zero=r->xrayCurrentToken();
         const bool clean=waitReply(zero,3000)&&zero.returnValue()==0;
         out<<"Overlay cycle "<<cycle+1<<" payloads="<<passed<<" stop="<<stopped<<" owner cleared="<<clean<<Qt::endl;
-        if(!passed||!stopped||!clean)return 8;
+        if(!passed||!stopped||!clean||!waitOverlayAbsent(10000))return 8;
     }
-    out<<"Exact RC13 AWG/Xray native dual-path overlay payload and domain policy PASS"<<Qt::endl;
+    out<<"Exact RC13 AWG/Xray native dual-path, owner expiry and replacement payloads PASS"<<Qt::endl;
     return 0;
 }
