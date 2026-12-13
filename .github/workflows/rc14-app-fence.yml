@@ -1,0 +1,46 @@
+name: RC14 application-scoped WFP crash fence (IPv4 IPv6 TCP UDP)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc14-app-fence-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  app-fence:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Validate all loopback transports before firewall changes
+        shell: pwsh
+        run: |
+          python -I -u stage37/test_app_fence.py --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build two small laboratory executables
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /W4 stage37/app_fence.cpp /Fe:app_fence.exe /link Fwpuclnt.lib Rpcrt4.lib Ole32.lib Ws2_32.lib
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cl.exe /nologo /std:c++17 /EHsc /W4 stage37/marker.cpp /Fe:vopren_fence_marker.exe /link Ws2_32.lib
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Verify new and established connections, crash, recovery and independent app
+        shell: pwsh
+        run: |
+          python -I -u stage37/test_app_fence.py ./app_fence.exe ./vopren_fence_marker.exe ./app-fence-report.json
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC14-app-WFP-fence-evidence
+          path: app-fence-report.json
+          if-no-files-found: warn
+          retention-days: 7
