@@ -60,7 +60,7 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
             (HERE / "service-lifecycle.inc.cpp").read_text(encoding="utf-8") + "\n\nbool Xray::startXray(const QString &cfg)\n")
     replace(HEADER, "    qint64 currentToken() const;\n",
             "    qint64 currentToken() const;\n    bool nativeDomainActive() const;\n    qint64 startDomain(const QString &native, const QJsonObject &options);\n")
-    replace(HEADER, "    bool stopXray();\n", "    bool stopXray();\n    bool stopDomain();\n    bool domainHealthy() const;\n")
+    replace(HEADER, "    bool stopXray();\n", "    bool stopXray();\n    bool stopDomain(bool releaseFence = true);\n    bool domainHealthy() const;\n")
     replace(SERVICE, "qint64 Xray::start(const QString &cfg, bool exclusive)\n{\n",
             "qint64 Xray::start(const QString &cfg, bool exclusive)\n{\n    if (nativeDomainActive())\n        return 0;\n")
     replace(SERVICE, "    m_ownerTimer.start();\n    return true;\n",
@@ -74,6 +74,8 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
             "    bool xrayPreflightDomainProfile(const QString &native, const QJsonObject &options) override;\n    qint64 xrayStartDomainOwned(const QString &native, const QJsonObject &options) override;\n")
     replace(IPC, "qint64 IpcServer::xrayStartExclusive(const QString &cfg)\n",
             "qint64 IpcServer::xrayStartDomainOwned(const QString &native, const QJsonObject &options)\n{\n    return Xray::getInstance().startDomain(native, options);\n}\n\nqint64 IpcServer::xrayStartExclusive(const QString &cfg)\n")
+    # A lost owner is not an explicit disconnect; keep the durable fence.
+    replace(SERVICE, "        stopAny();\n    });", "        if (nativeDomainActive()) {\n            stopDomain(false);\n            return;\n        }\n        stopAny();\n    });")
     # Reject legacy network mutations while native mode owns the service.
     for signature, retval in (
         ("int IpcServer::routeAddList(const QString &gw, const QStringList &ips)", "0"),
@@ -131,8 +133,8 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     p = "client/ui/qml/Pages2/PageSettingsAbout.qml"
     if read(p).count("VoPreN 1.0.0 RC12") != 2:
         raise RuntimeError("RC13 About version anchor")
-    changes[p] = read(p).replace("VoPreN 1.0.0 RC12", "VoPreN 1.0.0 RC13")
-    replace("deploy/installer/qif/controlscript.js", "RC12 - TEST VM ONLY", "RC13 - TEST VM ONLY")
+    changes[p] = read(p).replace("VoPreN 1.0.0 RC12", "VoPreN 1.0.0 RC14")
+    replace("deploy/installer/qif/controlscript.js", "RC12 - TEST VM ONLY", "RC14 - TEST VM ONLY")
     # Harden the actual AWG/WG domain overlay, not just the VLESS profile.
     # Retain upstream SOCKS/test path and application rule semantics.
     D = "client/core/utils/domainRouting.cpp"
@@ -308,7 +310,7 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     git("add", "--", *sorted(changes))
     git("diff", "--cached", "--check")
     git("-c", "user.name=VoPreN integration", "-c", "user.email=integration@example.invalid",
-        "commit", "-m", "RC13: native Xray recipe and service-side domain profile preflight")
+        "commit", "-m", "RC14: durable WFP native session and RC13 native Xray integration")
     print("RC13 integrated source prepared; native mode lab gated")
 
 if __name__ == "__main__":

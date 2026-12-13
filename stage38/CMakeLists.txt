@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.25)
+project(VoPreNRC14LabRecovery LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(Qt6 6.10.1 REQUIRED COMPONENTS Core Network)
+add_executable(vopren_fence_recovery recovery.cpp)
+target_link_libraries(vopren_fence_recovery PRIVATE Qt6::Core Qt6::Network Fwpuclnt Rpcrt4 Ws2_32)

@@ -189,7 +189,7 @@ qint64 Xray::startDomain(const QString &native, const QJsonObject &options)
     s.peer = p.peer; s.source = p.source; s.dns = p.dns; s.uplink = p.luid;
     const auto fail = [this](const char *stage) -> qint64 {
         qWarning() << "VoPreN native session failed at" << stage;
-        if (!stopDomain())
+        if (!stopDomain(!domainSession().guard.adopted()))
             qCritical() << "VoPreN native domain session requires laboratory recovery";
         return 0;
     };
@@ -233,7 +233,7 @@ bool Xray::domainHealthy() const
 {
 #ifdef Q_OS_WIN
     const auto &s = domainSession();
-    return s.attempted && s.engine && s.guard.active() && s.tun
+    return s.attempted && s.engine && s.guard.healthy() && s.tun
         && verifiedTun() == s.tun && routeMatches(s.peer, s.uplink, s.source, true)
         && routeMatches(s.dns, s.uplink, s.source, true);
 #else
@@ -241,7 +241,7 @@ bool Xray::domainHealthy() const
 #endif
 }
 
-bool Xray::stopDomain()
+bool Xray::stopDomain(bool releaseFence)
 {
 #ifdef Q_OS_WIN
     auto &s = domainSession();
@@ -266,7 +266,7 @@ bool Xray::stopDomain()
     if (!nativeTunAvailable() || !routeMatches(s.peer, s.uplink)
         || !routeMatches(s.dns, s.uplink) || !flushDomainDns())
         return false;
-    if (!s.guard.close())
+    if (!(releaseFence ? s.guard.close() : s.guard.suspend()))
         return false;
     s.attempted = false;
     s.tun = s.uplink = 0;

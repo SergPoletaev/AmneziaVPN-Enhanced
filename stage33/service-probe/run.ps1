@@ -30,6 +30,12 @@ function Snapshot {
 }
 $before=Snapshot
 $crashMode=$env:VOPREN_TEST_SERVICE_CRASH -eq '1'
+$durable=[bool]$env:VOPREN_TEST_FENCE_RECOVERY
+$recovery=$null
+$echo=$null
+$echoPort=0
+$echoScript=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../stage38/loopback.py')).Path
+if ($durable) {$recovery=(Resolve-Path -LiteralPath $env:VOPREN_TEST_FENCE_RECOVERY).Path}
 $crashReport=[ordered]@{requested=$crashMode;active_before_crash=$false;forced_exit=$false;baseline_after_crash=$false;restarted=$false;mappings_recovered=$false;orderly_stop_restored=$false;crash_fail_closed_verified=$false;error=$null}
 $proof=Join-Path $Evidence 'service-crash-mappings.json'
 $process=$null
@@ -39,6 +45,16 @@ $fixtureError=$null
 $oldEnable=$env:VOPREN_RC13_LAB_ENABLE
 $oldStore=$env:VOPREN_RC13_LAB_STORE
 $oldPath=$env:PATH
+function Assert-Fence([int]$expected) {
+    if (!$durable) {return}
+    $state=@(& $recovery inspect)
+    if ($LASTEXITCODE -ne 0 -or ($state -join ' ') -ne "STATE $expected") {throw "Unexpected integrated fence state: $state"}
+}
+function Assert-Echo([string]$mode) {
+    if (!$durable) {return}
+    & $python -I -u $echoScript $mode "$echoPort"
+    if ($LASTEXITCODE -ne 0) {throw "Integrated fence TCP $mode failed"}
+}
 # Use the same installed console service and protected store on both boots.
 function Start-LabConsole([string]$label) {
     $env:VOPREN_RC13_LAB_ENABLE='1'
@@ -51,6 +67,9 @@ function Start-LabConsole([string]$label) {
         $env:VOPREN_RC13_LAB_STORE=$oldStore
     }
     $watchdogCode='Start-Sleep -Seconds 210; $p=Get-Process -Id '+$process.Id+' -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '''+$ServiceExe.Replace("'","''")+''') {Stop-Process -Id $p.Id -Force}'
+    if ($durable) {
+        $watchdogCode+='; if ($p -and !$p.HasExited) {[void]$p.WaitForExit(10000)}; & '''+$recovery.Replace("'","''")+''' recover'
+    }
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
     $script:watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
     Start-Sleep -Seconds 2
@@ -94,15 +113,38 @@ try {
     Stop-Service -Name $service
     (Get-Service $service).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
     if (Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue) {throw 'Previous service remains'}
+    if ($durable) {
+        Assert-Fence 0
+        $ready=Join-Path $Evidence 'fence-echo.ready'
+        $echo=Start-Process -FilePath $python -ArgumentList @('-I','-u',('"'+$echoScript+'"'),'serve',('"'+$ready+'"')) -PassThru -RedirectStandardOutput (Join-Path $Evidence 'fence-echo.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'fence-echo.stderr.txt')
+        for ($i=0;$i -lt 50 -and !(Test-Path -LiteralPath $ready);$i++) {
+            if ($echo.HasExited) {throw 'Fence echo exited'}
+            Start-Sleep -Milliseconds 100
+        }
+        if (!(Test-Path -LiteralPath $ready)) {throw 'Fence echo not ready'}
+        $echoPort=[int](Get-Content -LiteralPath $ready -Raw)
+        Assert-Echo 'ping'
+    }
     Start-LabConsole 'service-console'
     if ($crashMode) {
         Invoke-ServiceProbe 'service-probe-seed' '--crash-seed'
         if (!(Test-Path -LiteralPath $proof -PathType Leaf) -or !(Get-NetAdapter -Name VoPreNDomains -ErrorAction SilentlyContinue) -or $process.HasExited) {throw 'Active native session not established before crash'}
         if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) -or !(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'Active store not established before crash'}
         $crashReport.active_before_crash=$true
+        Assert-Fence 1
+        Assert-Echo 'ping'
+        if ($durable) {
+            & $recovery recover
+            if ($LASTEXITCODE -ne 4) {throw 'Recovery did not refuse live owner'}
+        }
         # Intentional abrupt death of only the disposable console process.
         Stop-LabConsole
         $crashReport.forced_exit=$true
+        if ($durable) {
+            Assert-Fence 1
+            Assert-Echo 'deny'
+            $crashReport.crash_fail_closed_verified=$true
+        }
         $crashReport.baseline_after_crash=Wait-Baseline 30
         if (!$crashReport.baseline_after_crash) {throw 'Network baseline not restored after active service crash'}
         Start-LabConsole 'service-console-recovery'
@@ -115,6 +157,8 @@ try {
     if (Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) {throw 'Persistent store still locked'}
     if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'No mapping journal'}
     if ((Snapshot) -ne $before -or (Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Routes or DNS not restored after normal stop'}
+    Assert-Fence 0
+    Assert-Echo 'ping'
     $crashReport.orderly_stop_restored=$true
     Write-Host 'Service-owned session restored routes and DNS before service process termination'
 } catch {
@@ -131,6 +175,16 @@ try {
         if (!$process.WaitForExit(10000)) {throw 'Disposable console fixture did not exit; watchdog retained'}
     }
     if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
+    if ($durable) {
+        & $recovery recover
+        if ($LASTEXITCODE -ne 0) {
+            $crashReport.error="Scoped recovery failed: $LASTEXITCODE"
+            $fixtureError=$crashReport.error
+        } else {
+            Assert-Fence 0
+        }
+        if ($echo -and !$echo.HasExited) {Stop-Process -Id $echo.Id -Force;[void]$echo.WaitForExit(5000)}
+    }
     $crashReport | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Evidence 'service-crash-report.json') -Encoding utf8
     foreach ($file in @('service-probe.stdout.txt','service-probe.stderr.txt','service-probe-seed.stdout.txt','service-probe-seed.stderr.txt','service-probe-recovery.stdout.txt','service-probe-recovery.stderr.txt')) {
         $log=Join-Path $Evidence $file
