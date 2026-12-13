@@ -9,6 +9,22 @@ $script:Requests=@{}
 $script:Navigation=$null
 $script:RouteCache=@{}
 $script:DirectInterfaces=@()
+function Get-SuiteKey([string[]]$urls,[int]$repeats){
+    return (($urls | Sort-Object -Unique) -join '|')+';'+$repeats
+}
+function Get-ClientIdentity {
+    try {
+        $service=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'" -ErrorAction Stop
+        if(!$service){return @{brand='unknown';version='unknown';client_sha256=$null}}
+        $path=$service.PathName.Trim('"')
+        if([IO.Path]::GetFileName($path) -ine 'AmneziaVPN-service.exe'){return @{brand='unknown';version='unknown';client_sha256=$null}}
+        $exe=Join-Path (Split-Path -Parent $path) 'AmneziaVPN.exe'
+        $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+        $brand=if($v.ProductName -in @('VoPreN','Vopren','AmneziaVPN')){$v.ProductName}else{'unknown'}
+        $version=if($v.ProductVersion -match '^[0-9A-Za-z. +_-]{1,64}$'){$v.ProductVersion}else{'unknown'}
+        return @{brand=$brand;version=$version;client_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()}
+    }catch{return @{brand='unknown';version='unknown';client_sha256=$null}}
+}
 function Find-Chrome {
     $paths=@()
     foreach($root in @($env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)'),$env:LOCALAPPDATA)){
@@ -102,7 +118,7 @@ function Track-Event($m) {
                 $old.finished=$true
                 $script:Requests[$key+'-redirect-'+$script:Requests.Count]=$old
             }
-            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null}
+            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null;http_protocol='unknown';encoded_bytes=$null}
         }
         'Network.responseReceived' {
             $key=[string]$p.requestId
@@ -111,13 +127,17 @@ function Track-Event($m) {
             $entry.kind=[string]$p.type
             $entry.status=[int]$p.response.status
             $entry.remote_ip=[string]$p.response.remoteIPAddress
+            if([string]$p.response.protocol -match '^(http/1\.[01]|h2|h3(?:-[0-9]+)?|quic)$'){$entry.http_protocol=[string]$p.response.protocol}
             if($p.response.timing -and $p.response.timing.receiveHeadersEnd -ge 0){
                 $entry.ttfb_ms=[Math]::Round([double]$p.response.timing.receiveHeadersEnd,1)
             }
         }
         'Network.loadingFinished' {
             $key=[string]$p.requestId
-            if($script:Requests.ContainsKey($key)){$script:Requests[$key].finished=$true}
+            if($script:Requests.ContainsKey($key)){
+                $entry=$script:Requests[$key];$entry.finished=$true
+                if($null -ne $p.encodedDataLength -and [double]$p.encodedDataLength -ge 0){$entry.encoded_bytes=[double]$p.encodedDataLength}
+            }
         }
         'Network.loadingFailed' {
             $key=[string]$p.requestId
@@ -221,7 +241,10 @@ function Test-Page([string]$Url){
         [ordered]@{host=$g[0].host;kind=$g[0].kind;route_hint=$g[0].route;count=$g.Count;ok=@($g|Where-Object {$_.finished -and !$_.failed -and !$_.canceled -and $_.status -ge 200 -and $_.status -lt 400}).Count;pending=@($g|Where-Object {!$_.finished}).Count;statuses=@($g|Group-Object status|ForEach-Object {[ordered]@{code=[int]$_.Name;count=$_.Count}});http_errors=@($g|Where-Object {$_.status -ge 400}).Count;network_errors=@($g|Where-Object {$_.failed}).Count;errors=@($g|ForEach-Object {$_.error}|Where-Object {$_}|Select-Object -Unique)}
     })
     $documents=@($rows|Where-Object {$_.kind -eq 'Document'}|ForEach-Object {[ordered]@{host=$_.host;status=$_.status;route_hint=$_.route;finished=$_.finished;error=$_.error}})
-    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources}
+    $transfers=@($rows|Where-Object {$null -ne $_.encoded_bytes})
+    $bytes=if($transfers.Count){[double](($transfers|Measure-Object -Property encoded_bytes -Sum).Sum)}else{$null}
+    $http=@($rows|Group-Object http_protocol|ForEach-Object {@{protocol=$_.Name;count=$_.Count}})
+    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources;transfer=@{encoded_bytes=$bytes;measured_requests=$transfers.Count;http_protocols=$http}}
 }
 function Get-Egress([string]$url){
     try{
