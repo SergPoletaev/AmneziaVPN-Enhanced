@@ -1,0 +1,119 @@
+name: RC14 independent offline emergency recovery (exact installed candidate)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc14-recovery-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emergency-recovery:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      VOPREN_TEST_SERVICE_CRASH: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49141304364
+          name: VoPreN-1.0.0-rc14-Windows-x64-VM-ONLY
+          path: candidate-package
+      - name: Verify exact installer and recover original integrated WFP header
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $info=Get-Content candidate-package/build-info.json -Raw | ConvertFrom-Json
+          if ($info.integration_commit -ne 'c53de9a44b85f37fbb83295795947488ae3d657e' -or [long]$info.run_id -ne 49141304364) {throw 'Wrong package provenance'}
+          if ((Get-FileHash candidate-package/VoPreN_1.0.0-rc14_WINDOWS-X64_VM-ONLY.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'bd5779112bb182c1ec41cdb29c1506fb2f725a352f9f88386838777bf4bdebdf') {throw 'Wrong installer hash'}
+          $patch=(Resolve-Path candidate-package/source-changes.patch).Path
+          if ((Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.ToLowerInvariant() -ne $info.source_patch_sha256) {throw 'Source patch mismatch'}
+          New-Item -ItemType Directory exact-src | Out-Null
+          Push-Location exact-src
+          try {
+            git init -q
+            git -c core.autocrlf=false -c core.eol=lf apply --include=service/server/voprenDomainWfp.h $patch
+            if ($LASTEXITCODE -ne 0) {throw 'Exact header extraction failed'}
+          } finally {Pop-Location}
+          python stage40/extract_recovery.py exact-src/service/server/voprenDomainWfp.h stage33/voprenDomainWfp.h stage40/rc14_fence_generated.h
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          python -I -u stage38/loopback.py --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          python -I -u stage33/service-probe/dns_probe.py --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $tokens=$null;$errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'stage33/service-probe/run.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw ($errors|Out-String)}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build standalone native recovery without runtime redistributables
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /MT /utf-8 /W4 stage40/recovery.cpp /Fe:VoPreN-RC14-Recovery.exe /link Fwpuclnt.lib Rpcrt4.lib Iphlpapi.lib Advapi32.lib User32.lib Ws2_32.lib
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          dumpbin /dependents VoPreN-RC14-Recovery.exe
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          & ./VoPreN-RC14-Recovery.exe inspect
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: jurplel/install-qt-action@v3
+        with:
+          version: '6.10.1'
+          arch: win64_msvc2022_64
+          modules: 'qtremoteobjects'
+          cache: false
+          aqtversion: '==3.3.0'
+          py7zrversion: '==0.22.*'
+      - name: Build small IPC and fallback lab probes
+        shell: pwsh
+        run: |
+          cmake -S stage33/service-probe -B probe-build "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cmake --build probe-build --config Release
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cmake -S stage38 -B fence-build "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cmake --build fence-build --config Release
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Refuse live owner, recover actual abandoned fence, verify DNS and uninstall
+        shell: pwsh
+        run: |
+          $env:VOPREN_TEST_FENCE_RECOVERY=(Resolve-Path fence-build/Release/vopren_fence_recovery.exe).Path
+          $env:VOPREN_TEST_PORTABLE_RECOVERY=(Resolve-Path VoPreN-RC14-Recovery.exe).Path
+          ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'service-evidence') -ExpectedRun 49141304364 -ExpectedCommit 'c53de9a44b85f37fbb83295795947488ae3d657e' -ExpectedArtifact 16688239571 -CandidateVersion rc14 -Extended -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe')
+          $report=Get-Content service-evidence/service-crash-report.json -Raw | ConvertFrom-Json
+          foreach($key in @('portable_recovery_requested','portable_live_owner_refused','portable_abandoned_recovered','portable_idempotent','crash_fail_closed_verified','mappings_recovered','orderly_stop_restored')) {
+            if ($report.$key -ne $true) {throw "Missing recovery evidence: $key"}
+          }
+      - name: Package only the tested recovery binary and local instructions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory recovery-package | Out-Null
+          Copy-Item VoPreN-RC14-Recovery.exe recovery-package/
+          Copy-Item stage40/CHECK.cmd,stage40/RESTORE.cmd,stage40/README-RU.txt,LICENSE recovery-package/
+          Get-ChildItem recovery-package -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content recovery-package/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RC14-Offline-Emergency-Recovery
+          path: recovery-package/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC14-offline-recovery-evidence
+          path: |
+            service-evidence/smoke-report.json
+            service-evidence/service-crash-report.json
+            service-evidence/service-probe-restoration.json
+            service-evidence/service-probe*.txt
+            service-evidence/service-console*.txt
+          if-no-files-found: warn
+          retention-days: 7

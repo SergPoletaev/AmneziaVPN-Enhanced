@@ -31,12 +31,18 @@ function Snapshot {
 $before=Snapshot
 $crashMode=$env:VOPREN_TEST_SERVICE_CRASH -eq '1'
 $durable=[bool]$env:VOPREN_TEST_FENCE_RECOVERY
+$portable=$null
+if ($env:VOPREN_TEST_PORTABLE_RECOVERY) {$portable=(Resolve-Path -LiteralPath $env:VOPREN_TEST_PORTABLE_RECOVERY).Path; if (!$durable -or !$crashMode) {throw 'Portable recovery requires crash and durable fixture'}}
 $recovery=$null
 $echo=$null
 $echoPort=0
 $echoScript=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../stage38/loopback.py')).Path
 if ($durable) {$recovery=(Resolve-Path -LiteralPath $env:VOPREN_TEST_FENCE_RECOVERY).Path}
 $crashReport=[ordered]@{requested=$crashMode;active_before_crash=$false;forced_exit=$false;baseline_after_crash=$false;restarted=$false;mappings_recovered=$false;orderly_stop_restored=$false;crash_fail_closed_verified=$false;error=$null}
+$crashReport.portable_recovery_requested=[bool]$portable
+$crashReport.portable_live_owner_refused=$false
+$crashReport.portable_abandoned_recovered=$false
+$crashReport.portable_idempotent=$false
 $proof=Join-Path $Evidence 'service-crash-mappings.json'
 $process=$null
 $probeProcess=$null
@@ -137,6 +143,11 @@ try {
             & $recovery recover
             if ($LASTEXITCODE -ne 4) {throw 'Recovery did not refuse live owner'}
         }
+        if ($portable) {
+            & $portable test-recover
+            if ($LASTEXITCODE -ne 4) {throw 'Portable recovery did not refuse active service'}
+            $crashReport.portable_live_owner_refused=$true
+        }
         # Intentional abrupt death of only the disposable console process.
         Stop-LabConsole
         $crashReport.forced_exit=$true
@@ -147,6 +158,17 @@ try {
         }
         $crashReport.baseline_after_crash=Wait-Baseline 30
         if (!$crashReport.baseline_after_crash) {throw 'Network baseline not restored after active service crash'}
+        if ($portable) {
+            & $portable test-recover
+            if ($LASTEXITCODE -ne 0) {throw "Portable abandoned fence recovery failed: $LASTEXITCODE"}
+            Assert-Fence 0
+            Assert-Echo 'ping'
+            $crashReport.portable_abandoned_recovered=$true
+            & $portable test-recover
+            if ($LASTEXITCODE -ne 0) {throw 'Portable recovery not idempotent'}
+            Assert-Fence 0
+            $crashReport.portable_idempotent=$true
+        }
         Start-LabConsole 'service-console-recovery'
         $crashReport.restarted=$true
         Invoke-ServiceProbe 'service-probe-recovery' '--crash-recover'
