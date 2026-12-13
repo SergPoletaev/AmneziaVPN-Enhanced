@@ -154,7 +154,18 @@ if os.environ.get("VOPREN_REQUIRE_CRASH_RECOVERY")=="1":
                 crash_ip=json.loads(line)["crash_mapping"];break
         else:raise AssertionError("child did not allocate mapping")
         assert (Path(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"])/"mapping.lock").exists()
-        assert consume(configure(compiled)), "concurrent writer accepted"
+        assert child.poll() is None,"owner process exited prematurely"
+        # Configure constructs the core but Holder.Start acquires the
+        # journal's exclusive OS handle. Test the actual acquisition.
+        check(configure(compiled))
+        try:
+            error=consume(start())
+            assert error and b"stable DNS OS ownership unavailable" in error, (
+                "expected exclusive ownership rejection",error)
+            assert child.poll() is None,"owner disappeared during challenge"
+        finally:
+            check(stop())
+        print("Concurrent live owner correctly rejected at engine Start",flush=True)
     finally:
         child.kill();child.wait(timeout=10)
     assert (Path(os.environ["VOPREN_EXPERIMENTAL_FAKEDNS_STORE"])/"mapping.lock").exists(),"abrupt termination did not leave marker"

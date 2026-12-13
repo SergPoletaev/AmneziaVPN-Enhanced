@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc13-hardened-recovery-profile-gate
+request=2026-12-13-rc13-recovery-check-at-engine-start
