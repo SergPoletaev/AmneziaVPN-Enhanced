@@ -137,6 +137,10 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     # Retain upstream SOCKS/test path and application rule semantics.
     D = "client/core/utils/domainRouting.cpp"
     DP = "client/core/protocols/domainRoutingProtocol.cpp"
+    # IP Helper's Vista+ declarations depend on Winsock address types.
+    # Include ws2tcpip before iphlpapi/netioapi (same order as service).
+    replace(DP, "#include <iphlpapi.h>\n#include <ws2tcpip.h>\n",
+            "#include <ws2tcpip.h>\n#include <iphlpapi.h>\n#include <netioapi.h>\n")
     DT = "client/tests/domainRouting/testDomainRouting.cpp"
     replace(D, '        const QJsonObject sniffing = result.value("inbounds").toArray().first().toObject().value("sniffing").toObject();',
             '''        QJsonObject sniffing = result.value("inbounds").toArray().first().toObject().value("sniffing").toObject();

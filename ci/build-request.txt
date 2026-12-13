@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc13-native-awg-wg-routing-hardening
+request=2026-12-13-rc13-awg-netio-sdk-headers
