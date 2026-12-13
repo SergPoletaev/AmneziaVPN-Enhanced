@@ -107,6 +107,20 @@ function Invoke-ServiceProbe([string]$label,[string]$mode='') {
     }
     if ($probeProcess.ExitCode -ne 0) {throw "$label exit $($probeProcess.ExitCode)"}
 }
+function Wait-PortableIdle([string]$phase,[int]$seconds) {
+    if (!$portable) {return}
+    $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
+    do {
+        $lines=@(& $portable test-idle 2>&1)
+        $code=$LASTEXITCODE
+        Write-Host "Portable idle $phase exit=$code"
+        $lines | Out-Host
+        if ($code -eq 0) {return}
+        if ($code -ne 4) {throw "Portable idle check failed at $phase with $code"}
+        Start-Sleep -Milliseconds 500
+    } while([DateTime]::UtcNow -lt $deadline)
+    throw "Portable recovery safety precondition did not settle at $phase"
+}
 function Wait-Baseline([int]$seconds) {
     $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
     do {
@@ -119,6 +133,20 @@ try {
     Stop-Service -Name $service
     (Get-Service $service).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
     if (Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue) {throw 'Previous service remains'}
+    if ($portable) {
+        # IFW can start the client on a clean install. Close only the exact
+        # installed synthetic fixture process, before a native session exists.
+        $expectedClient=Join-Path (Split-Path -Parent $ServiceExe) 'AmneziaVPN.exe'
+        foreach($client in @(Get-Process -Name AmneziaVPN -ErrorAction SilentlyContinue)){
+            if ($client.Path -ne $expectedClient) {throw 'Unexpected client process; no forced cleanup'}
+            [void]$client.CloseMainWindow()
+            if (!$client.WaitForExit(5000)) {
+                Stop-Process -Id $client.Id -Force
+                if (!$client.WaitForExit(5000)) {throw 'Fixture client did not exit'}
+            }
+        }
+        Wait-PortableIdle 'before native session' 15
+    }
     if ($durable) {
         Assert-Fence 0
         $ready=Join-Path $Evidence 'fence-echo.ready'
@@ -159,6 +187,9 @@ try {
         $crashReport.baseline_after_crash=Wait-Baseline 30
         if (!$crashReport.baseline_after_crash) {throw 'Network baseline not restored after active service crash'}
         if ($portable) {
+            Wait-PortableIdle 'after actual service crash' 20
+            Assert-Fence 1
+            Assert-Echo 'deny'
             & $portable test-recover
             if ($LASTEXITCODE -ne 0) {throw "Portable abandoned fence recovery failed: $LASTEXITCODE"}
             Assert-Fence 0
