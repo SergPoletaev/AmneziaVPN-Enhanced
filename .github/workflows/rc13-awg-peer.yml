@@ -1,0 +1,56 @@
+name: RC13 actual installed AmneziaWG peer gate
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc13-awg-peer-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  awg-peer:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: amnezia-vpn/amneziawg-go
+          ref: 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
+          path: awg-source
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Build isolated upstream AWG userspace peer only
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory awg-source/cmd/vopren-fixture | Out-Null
+          Copy-Item stage34/awg-peer/main.go awg-source/cmd/vopren-fixture/main.go
+          Push-Location awg-source
+          try {
+            go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
+            if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
+          } finally {Pop-Location}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49050722450
+          name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
+          path: candidate-package
+      - name: Test exact installed tunnel service and encrypted local peer
+        shell: pwsh
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'awg-evidence') -ExpectedRun 49050722450 -ExpectedCommit e27968188ac100608d4c0d70ba307758f30c038e -ExpectedArtifact 16650213342 -CandidateVersion rc13 -Extended -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC13-actual-awg-peer-evidence
+          path: |
+            awg-evidence/smoke-report.json
+            awg-evidence/awg-peer.*.txt
+            awg-evidence/sc-final.txt
+          if-no-files-found: warn
+          retention-days: 7

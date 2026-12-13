@@ -10,6 +10,7 @@ param(
     [switch]$LiveRoutes,
     [switch]$NativeTunProbe,
     [string]$NativeServiceProbe = '',
+    [string]$AwgPeerProbe = '',
     [string]$MigrationMarkerToken = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -374,6 +375,18 @@ try {
         }
         Save-Report
     }
+    if ($AwgPeerProbe) {
+        $report.awg_peer_probe_passed = $false
+        try {
+            if ($CandidateVersion -ne 'rc13' -or !$report.service_restart) {throw 'Requires installed RC13'}
+            & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence
+            $report.awg_peer_probe_passed = $true
+        } catch {
+            $report.awg_peer_probe_error = $_.Exception.Message
+            Write-Warning $report.awg_peer_probe_error
+        }
+        Save-Report
+    }
     $existing = @(Get-Process -Name 'AmneziaVPN' -ErrorAction SilentlyContinue | Where-Object Path -eq $client)
     if ($existing.Count -eq 0) { $p = Start-Process -FilePath $client -WorkingDirectory $target -PassThru }
     else { $p = $existing[0] }
@@ -447,6 +460,10 @@ try {
             $report.synthetic_settings_retained)
     }
     if ($LiveRoutes) { $report.passed = ($report.passed -and $report.live_routes_passed) }
+    if ($AwgPeerProbe) {
+        $report.passed = ($report.passed -and $report.awg_peer_probe_passed)
+        if (!$report.awg_peer_probe_passed) {throw 'Actual AWG peer gate failed'}
+    }
     if ($NativeServiceProbe) {
         $report.passed = ($report.passed -and $report.native_service_probe_passed)
         if (!$report.native_service_probe_passed) {throw 'Native service activation gate failed'}
