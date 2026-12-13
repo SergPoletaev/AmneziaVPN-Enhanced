@@ -1,0 +1,83 @@
+name: RC14 official client migration and rollback (no rebuild)
+on:
+  push:
+    branches: [main]
+    paths: [ci/rc14-migration-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rehearsal:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate read-only helper with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($file in Get-ChildItem stage39 -Filter *.ps1) {
+            $tokens=$null
+            $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) {throw ($errors|Out-String)}
+          }
+          & ./stage39/Test-Assistant.ps1
+      - name: Package validated read-only offline helper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory readiness-package | Out-Null
+          foreach ($file in @('START.cmd','Assistant.ps1','Common.ps1','README-RU.txt')) {
+            Copy-Item -LiteralPath (Join-Path stage39 $file) -Destination readiness-package
+          }
+          Get-ChildItem readiness-package -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content readiness-package/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RC14-Offline-Readiness
+          path: readiness-package/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Validate rehearsal and installer scripts
+        shell: pwsh
+        run: |
+          foreach ($path in @('stage39/migration-rehearsal.ps1','stage7/installer-smoke.ps1')) {
+            $tokens=$null
+            $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0) { $errors | Format-List | Out-Host; throw "Invalid script: $path" }
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoPreN-1.0.0-rc14-Windows-x64-VM-ONLY
+          path: candidate-package
+          run-id: 49141304364
+          github-token: ${{ github.token }}
+      - name: Verify exact RC14 before downloading official rollback
+        shell: pwsh
+        run: |
+          $exe='candidate-package/VoPreN_1.0.0-rc14_WINDOWS-X64_VM-ONLY.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'bd5779112bb182c1ec41cdb29c1506fb2f725a352f9f88386838777bf4bdebdf') {throw 'RC14 checksum mismatch'}
+      - name: Retrieve pinned signed official installer
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --retry 2 --output official.exe https://github.com/amnezia-vpn/amnezia-client/releases/download/5.1.1.10/AmneziaVPN_5.1.1.10_windows_x64.exe
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          if ((Get-FileHash -LiteralPath official.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '58ecdebd470cf74b5db081d18f0ab310d618b17f6defb55ce07804493c129d19') {throw 'Official installer SHA256 mismatch'}
+          if ((Get-AuthenticodeSignature -LiteralPath official.exe).Status -ne 'Valid') {throw 'Official installer signature invalid'}
+      - name: Rehearse official to RC14 and restore original client and service
+        shell: pwsh
+        run: ./stage39/migration-rehearsal.ps1 -OriginalInstaller ./official.exe -ArtifactDir ./candidate-package -EvidenceDir ./migration-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: RC14-official-migration-evidence
+          path: |
+            migration-evidence/migration-report.json
+            migration-evidence/enhanced-smoke/smoke-report.json
+            migration-evidence/*.stdout.txt
+            migration-evidence/*.stderr.txt
+          if-no-files-found: warn
+          retention-days: 7
