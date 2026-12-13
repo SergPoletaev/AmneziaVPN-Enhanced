@@ -17,6 +17,37 @@ function Snapshot {
     $dns=@(Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object {$_.ServerAddresses.Count -gt 0} | ForEach-Object {"$($_.InterfaceIndex)|$($_.ServerAddresses -join ',')"} | Sort-Object)
     return (@($routes)+@($dns)) -join ';'
 }
+# Native SCM exit codes distinguish absent service (1060) from access
+# denied (5). Do not mistake a failed PowerShell ServiceController open
+# for proof that the service is gone.
+function Invoke-FixtureSc([string]$Operation) {
+    $output = @(& "$env:SystemRoot\System32\sc.exe" $Operation $name 2>&1)
+    $code = $LASTEXITCODE
+    Write-Host "AWG SCM $Operation exit=$code"
+    $output | ForEach-Object { Write-Host $_ }
+    return [int]$code
+}
+function Remove-OwnedFixtureService {
+    $query=Invoke-FixtureSc 'query'
+    if ($query -eq 1060) {return}
+    if ($query -ne 0 -and $query -ne 1072) {throw "AWG SCM query failed: $query"}
+    if ($query -eq 0) {
+        $stop=Invoke-FixtureSc 'stop'
+        if ($stop -notin @(0,1060,1062,1072)) {throw "AWG SCM stop failed: $stop"}
+        if ($stop -ne 1060) {
+            $delete=Invoke-FixtureSc 'delete'
+            if ($delete -notin @(0,1060,1072)) {throw "AWG SCM delete failed: $delete"}
+        }
+    }
+    for ($n=0;$n -lt 30;$n++) {
+        $query=Invoke-FixtureSc 'query'
+        if ($query -eq 1060) {return}
+        if ($query -notin @(0,1072)) {throw "AWG SCM cleanup query failed: $query"}
+        Start-Sleep -Seconds 1
+    }
+    throw 'AWG fixture service still registered after cleanup'
+}
+if ((Invoke-FixtureSc 'query') -ne 1060) {throw 'Fixture service absence not established'}
 $before=Snapshot
 $dir=Join-Path $env:RUNNER_TEMP ('vopren-awg-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
@@ -43,7 +74,7 @@ try {
     $null=New-Service -Name $name -BinaryPathName $command -StartupType Manual -DisplayName 'VoPreN disposable AWG fixture'
     $owned=$true
     $cfg=$null;$command=$null
-    $watchdogCode='Start-Sleep -Seconds 120; Stop-Service -Name ''AmneziaWGTunnel$AmneziaVPN'' -Force -ErrorAction SilentlyContinue; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
+    $watchdogCode='Start-Sleep -Seconds 120; sc.exe stop ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null; sc.exe delete ''AmneziaWGTunnel$AmneziaVPN'' | Out-Null'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
     $watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
     & sc.exe sidtype $name unrestricted | Out-Host
@@ -69,21 +100,24 @@ try {
     if (!$reply -or $reply.StatusCode -ne 200 -or $reply.Content -notmatch '^AWG-PEER-OK 10\.253\.72\.1:') {throw 'Encrypted AWG peer payload not confirmed'}
     Write-Host 'Actual installed AWG tunnel driver exchanged TCP payload with isolated obfuscated AWG peer PASS'
 } finally {
+    $cleanupError=$null
     if ($owned) {
-        Stop-Service -Name $name -Force -ErrorAction SilentlyContinue
-        & sc.exe delete $name | Out-Host
+        try {Remove-OwnedFixtureService}
+        catch {$cleanupError=$_.Exception.Message;Write-Warning $cleanupError}
     }
     if ($peer -and !$peer.HasExited) {Stop-Process -Id $peer.Id -Force;[void]$peer.WaitForExit(5000)}
     foreach ($file in @('awg-peer.stdout.txt','awg-peer.stderr.txt')) {
         $log=Join-Path $Evidence $file
         if (Test-Path -LiteralPath $log) {Get-Content -LiteralPath $log -Tail 20 | Out-Host}
     }
-    if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
+    # Retain emergency stop if normal SCM cleanup could not be confirmed.
+    if (!$cleanupError -and $watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($cleanupError) {throw $cleanupError}
 }
 for ($i=0;$i -lt 20;$i++) {
     if (!(Get-Service -Name $name -ErrorAction SilentlyContinue) -and !(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue) -and (Snapshot) -eq $before) {break}
     Start-Sleep -Seconds 1
 }
-if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue) -or (Snapshot) -ne $before) {throw 'AWG fixture restoration failed'}
+if ((Invoke-FixtureSc 'query') -ne 1060 -or (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue) -or (Snapshot) -ne $before) {throw 'AWG fixture restoration failed'}
 Write-Host 'AWG fixture service, route and DNS restoration PASS'
