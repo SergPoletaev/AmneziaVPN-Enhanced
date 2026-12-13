@@ -514,6 +514,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: amnezia-vpn/amneziawg-go
+          ref: 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
+          path: awg-source
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Parse installed runtime probes
+        shell: pwsh
+        run: |
+          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1')) {
+            $tokens=$null
+            $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0) {
+              $errors | Format-List | Out-Host
+              throw "PowerShell syntax validation failed: $path"
+            }
+          }
+      - name: Build isolated pinned AWG peer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory awg-source/cmd/vopren-fixture | Out-Null
+          Copy-Item stage34/awg-peer/main.go awg-source/cmd/vopren-fixture/main.go
+          Push-Location awg-source
+          try {
+            go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
+            if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
+          } finally {Pop-Location}
       - name: Download exact RC13 artifact from this run
         uses: actions/download-artifact@v4
         with:
@@ -523,7 +555,7 @@ jobs:
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc13 -Extended -LiveRoutes
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -CandidateVersion rc13 -Extended -LiveRoutes -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe')
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7

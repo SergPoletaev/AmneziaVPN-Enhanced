@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-13-rc13-awg-netio-sdk-headers
+request=2026-12-13-rc13-tunneldaemon-return-and-consolidated-awg-smoke

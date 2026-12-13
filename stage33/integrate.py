@@ -275,6 +275,14 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     }
     QVERIFY(syntheticGuard);''')
 
+    # The tunnel DLL owns its SCM lifecycle and returns when it stops.
+    # Never fall through to the normal privileged IPC server or Qt event
+    # loop in the tunnel-only process, including on activation failure.
+    replace("service/server/main.cpp",
+            """            WindowsDaemonTunnel *daemon = new WindowsDaemonTunnel();
+            daemon->run(tokens);""",
+            """            WindowsDaemonTunnel daemon;
+            return daemon.run(tokens);""")
     # Payload is copied into exported recipe sources so package recipe revision
     # and existing Conan cache key change with its actual contents.
     sources = {
