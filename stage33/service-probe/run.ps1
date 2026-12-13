@@ -29,6 +29,9 @@ function Snapshot {
     return (@($routes)+@($dns)) -join ';'
 }
 $before=Snapshot
+$crashMode=$env:VOPREN_TEST_SERVICE_CRASH -eq '1'
+$crashReport=[ordered]@{requested=$crashMode;active_before_crash=$false;forced_exit=$false;baseline_after_crash=$false;restarted=$false;mappings_recovered=$false;orderly_stop_restored=$false;crash_fail_closed_verified=$false;error=$null}
+$proof=Join-Path $Evidence 'service-crash-mappings.json'
 $process=$null
 $probeProcess=$null
 $watchdog=$null
@@ -36,43 +39,87 @@ $fixtureError=$null
 $oldEnable=$env:VOPREN_RC13_LAB_ENABLE
 $oldStore=$env:VOPREN_RC13_LAB_STORE
 $oldPath=$env:PATH
+# Use the same installed console service and protected store on both boots.
+function Start-LabConsole([string]$label) {
+    $env:VOPREN_RC13_LAB_ENABLE='1'
+    $env:VOPREN_RC13_LAB_STORE=$store
+    $env:PATH="$(Split-Path -Parent $ServiceExe);$oldPath"
+    try {
+        $script:process=Start-Process -FilePath $ServiceExe -ArgumentList 'rc13-lab' -WorkingDirectory (Split-Path -Parent $ServiceExe) -PassThru -RedirectStandardOutput (Join-Path $Evidence "$label.stdout.txt") -RedirectStandardError (Join-Path $Evidence "$label.stderr.txt")
+    } finally {
+        $env:VOPREN_RC13_LAB_ENABLE=$oldEnable
+        $env:VOPREN_RC13_LAB_STORE=$oldStore
+    }
+    $watchdogCode='Start-Sleep -Seconds 210; $p=Get-Process -Id '+$process.Id+' -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '''+$ServiceExe.Replace("'","''")+''') {Stop-Process -Id $p.Id -Force}'
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
+    $script:watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
+    Start-Sleep -Seconds 2
+    if ($process.HasExited) {throw "Installed console service exited before IPC probe: $($process.ExitCode)"}
+    Write-Host "Installed console service PID=$($process.Id) ($label)"
+}
+function Stop-LabConsole {
+    if ($process -and !$process.HasExited) {
+        Stop-Process -Id $process.Id -Force
+        if (!$process.WaitForExit(10000)) {throw 'Disposable console fixture did not exit; watchdog retained'}
+    }
+    if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
+    $script:process=$null
+    $script:watchdog=$null
+}
+function Invoke-ServiceProbe([string]$label,[string]$mode='') {
+    $workerArgs=@(('"' + $python + '"'), ('"' + $dnsWorker + '"'))
+    if ($mode) {$workerArgs+=@($mode,('"'+$proof+'"'))}
+    $script:probeProcess=Start-Process -FilePath $Probe -ArgumentList $workerArgs -PassThru -RedirectStandardOutput (Join-Path $Evidence "$label.stdout.txt") -RedirectStandardError (Join-Path $Evidence "$label.stderr.txt")
+    $budget=if($mode){90000}else{180000}
+    if (!$probeProcess.WaitForExit($budget)) {
+        $probeProcess.Kill($true)
+        [void]$probeProcess.WaitForExit(5000)
+        throw "$label exceeded total deadline"
+    }
+    $probeProcess.Refresh()
+    foreach($suffix in @('stdout','stderr')) {
+        Get-Content -LiteralPath (Join-Path $Evidence "$label.$suffix.txt") | Out-Host
+    }
+    if ($probeProcess.ExitCode -ne 0) {throw "$label exit $($probeProcess.ExitCode)"}
+}
+function Wait-Baseline([int]$seconds) {
+    $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
+    do {
+        if ((Snapshot) -eq $before -and !(Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {return $true}
+        Start-Sleep -Milliseconds 500
+    } while([DateTime]::UtcNow -lt $deadline)
+    return $false
+}
 try {
     Stop-Service -Name $service
     (Get-Service $service).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
     if (Get-Process -Name 'AmneziaVPN-service' -ErrorAction SilentlyContinue) {throw 'Previous service remains'}
-    # Use exact installed executable's console mode, not a mock service.
-    # Env applies only to the new process; no registry/global setting changes.
-    $env:VOPREN_RC13_LAB_ENABLE='1'
-    $env:VOPREN_RC13_LAB_STORE=$store
-    $env:PATH="$(Split-Path -Parent $ServiceExe);$oldPath"
-    $process=Start-Process -FilePath $ServiceExe -ArgumentList 'rc13-lab' -WorkingDirectory (Split-Path -Parent $ServiceExe) -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-console.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-console.stderr.txt')
-    $env:VOPREN_RC13_LAB_ENABLE=$oldEnable
-    $env:VOPREN_RC13_LAB_STORE=$oldStore
-    # Independent local watchdog; removes the dynamic session by terminating
-    # only the exact console fixture if the probe/runner loses connectivity.
-    $watchdogCode='Start-Sleep -Seconds 210; $p=Get-Process -Id '+$process.Id+' -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '''+$ServiceExe.Replace("'","''")+''') {Stop-Process -Id $p.Id -Force}'
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
-    $watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
-    Start-Sleep -Seconds 2
-    if ($process.HasExited) {throw "Installed console service exited before IPC probe: $($process.ExitCode)"}
-    Write-Host "Installed console service PID=$($process.Id)"
-    $workerArgs=@(('"' + $python + '"'), ('"' + $dnsWorker + '"'))
-    $probeProcess=Start-Process -FilePath $Probe -ArgumentList $workerArgs -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-probe.stderr.txt')
-    # Two cycles contain multiple independently bounded RPC and DNS calls.
-    # Keep the outer watchdog beyond their combined legitimate latency.
-    if (!$probeProcess.WaitForExit(180000)) {
-        $probeProcess.Kill($true)
-        [void]$probeProcess.WaitForExit(5000)
-        throw 'Native service probe exceeded total deadline; see last recorded RPC/DNS phase'
+    Start-LabConsole 'service-console'
+    if ($crashMode) {
+        Invoke-ServiceProbe 'service-probe-seed' '--crash-seed'
+        if (!(Test-Path -LiteralPath $proof -PathType Leaf) -or !(Get-NetAdapter -Name VoPreNDomains -ErrorAction SilentlyContinue) -or $process.HasExited) {throw 'Active native session not established before crash'}
+        if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) -or !(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'Active store not established before crash'}
+        $crashReport.active_before_crash=$true
+        # Intentional abrupt death of only the disposable console process.
+        Stop-LabConsole
+        $crashReport.forced_exit=$true
+        $crashReport.baseline_after_crash=Wait-Baseline 30
+        if (!$crashReport.baseline_after_crash) {throw 'Network baseline not restored after active service crash'}
+        Start-LabConsole 'service-console-recovery'
+        $crashReport.restarted=$true
+        Invoke-ServiceProbe 'service-probe-recovery' '--crash-recover'
+        $crashReport.mappings_recovered=$true
+    } else {
+        Invoke-ServiceProbe 'service-probe'
     }
-    $probeProcess.Refresh()
-    if ($probeProcess.ExitCode -ne 0) {throw "Native service probe exit $($probeProcess.ExitCode)"}
     if (Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) {throw 'Persistent store still locked'}
     if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'No mapping journal'}
     if ((Snapshot) -ne $before -or (Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Routes or DNS not restored after normal stop'}
+    $crashReport.orderly_stop_restored=$true
     Write-Host 'Service-owned session restored routes and DNS before service process termination'
 } catch {
     $fixtureError=$_.Exception.Message
+    $crashReport.error=$fixtureError
     Write-Warning $fixtureError
 } finally {
     $env:VOPREN_RC13_LAB_ENABLE=$oldEnable
@@ -84,7 +131,8 @@ try {
         if (!$process.WaitForExit(10000)) {throw 'Disposable console fixture did not exit; watchdog retained'}
     }
     if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
-    foreach ($file in @('service-probe.stdout.txt','service-probe.stderr.txt')) {
+    $crashReport | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Evidence 'service-crash-report.json') -Encoding utf8
+    foreach ($file in @('service-probe.stdout.txt','service-probe.stderr.txt','service-probe-seed.stdout.txt','service-probe-seed.stderr.txt','service-probe-recovery.stdout.txt','service-probe-recovery.stderr.txt')) {
         $log=Join-Path $Evidence $file
         if (Test-Path -LiteralPath $log) {Get-Content -LiteralPath $log | Out-Host}
     }
