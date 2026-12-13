@@ -84,6 +84,8 @@ jobs:
           path: |
             service-evidence/smoke-report.json
             service-evidence/service-probe.*.txt
+            service-evidence/service-console.*.txt
+            service-evidence/service-probe-restoration.json
             service-evidence/native-tun-probe.*.txt
             service-evidence/live-route-report.json
             service-evidence/service-log-tail.txt

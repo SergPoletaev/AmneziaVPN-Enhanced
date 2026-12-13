@@ -10,7 +10,26 @@
 #include <QTcpSocket>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QEventLoop>
+#include <QThread>
+#include <QRemoteObjectPendingCall>
 #include "rep_ipc_interface_replica.h"
+
+// Pump the real Qt IPC transport with a monotonic, per-call deadline.
+static bool awaitReply(const QRemoteObjectPendingCall &reply, int ms,
+                       QTextStream &out, const char *phase)
+{
+    out << "RPC " << phase << " begin" << Qt::endl;
+    QElapsedTimer timer; timer.start();
+    while (!reply.isFinished() && timer.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+    const bool ok = reply.isFinished() && reply.error() == QRemoteObjectPendingCall::NoError;
+    out << "RPC " << phase << " completed=" << ok
+        << " elapsed_ms=" << timer.elapsed() << Qt::endl;
+    return ok;
+}
 
 static QByteArray readExact(QTcpSocket &s, qsizetype count)
 {
@@ -75,41 +94,54 @@ int main(int argc,char **argv)
     if(qEnvironmentVariable("GITHUB_ACTIONS")!="true"
        ||qEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"
        ||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced")return 2;
+    QTextStream out(stdout);
+    out << "IPC fixture boot; connecting to installed console service" << Qt::endl;
     QRemoteObjectNode node;
     if(!node.connectToNode(QUrl("local:local:AmneziaVpnIpcInterface")))return 3;
     QSharedPointer<IpcInterfaceReplica> r(node.acquire<IpcInterfaceReplica>());
-    if(!r||!r->waitForSource(10000)||!r->isReplicaValid())return 4;
+    if(!r)return 4;
+    QElapsedTimer connectTimer; connectTimer.start();
+    while (!r->isReplicaValid() && connectTimer.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(10);
+    }
+    if(!r->isReplicaValid()){out << "IPC replica not ready" << Qt::endl;return 4;}
+    out << "IPC replica ready" << Qt::endl;
     const QString native=QString::fromLatin1(R"({"inbounds":[{"listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"udp":true,"auth":"password","accounts":[{"user":"fixture","pass":"fixture"}]}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.10","port":443,"users":[{"id":"a33ca7b4-59a5-43f0-8dc5-7303fb621e67","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"fixture.example.com","allowInsecure":false}}}]})");
     const QJsonObject opt{{"direct",QJsonArray{"domain:ru","full:vk.com"}},{"vpnOnly",QJsonArray{"full:private.ru"}},{"vpnDNS","198.51.100.53"}};
-    QTextStream out(stdout);
     auto pre=r->xrayPreflightDomainProfile(native,opt);
-    if(!pre.waitForFinished(5000)||!pre.returnValue()){out<<"Service preflight rejected fixture"<<Qt::endl;return 5;}
+    if(!awaitReply(pre,5000,out,"preflight")||!pre.returnValue()){out<<"Service preflight rejected fixture"<<Qt::endl;return 5;}
     QHash<QByteArray,QString> mappings;
     for(int cycle=0;cycle<2;++cycle) {
+        out << "Service cycle " << cycle+1 << " begin" << Qt::endl;
         auto start=r->xrayStartDomainOwned(native,opt);
-        if(!start.waitForFinished(25000)||start.returnValue()==0){out<<"Native service start failed"<<Qt::endl;return 6;}
+        if(!awaitReply(start,25000,out,"start")||start.returnValue()==0){out<<"Native service start failed"<<Qt::endl;return 6;}
         const qint64 token=start.returnValue();
         bool passed=true;
         auto current=r->xrayCurrentToken();
-        passed=current.waitForFinished(3000)&&current.returnValue()==token;
+        passed=awaitReply(current,3000,out,"current-token")&&current.returnValue()==token;
         // No legacy route mutation should be accepted while the new mode owns the engine.
         auto reject=r->routeAddList("192.0.2.1",QStringList{"198.19.254.253/32"});
-        passed=passed&&reject.waitForFinished(3000)&&reject.returnValue()==0;
+        passed=passed&&awaitReply(reject,3000,out,"reject-legacy-route")&&reject.returnValue()==0;
         auto stale=r->xrayStopOwned(token+1);
-        passed=passed&&stale.waitForFinished(3000)&&stale.returnValue();
+        passed=passed&&awaitReply(stale,3000,out,"stale-stop")&&stale.returnValue();
         for(const QByteArray domain: {QByteArray("ya.ru"),QByteArray("chatgpt.com"),QByteArray("private.ru")}) {
             if(!passed)break;
             auto keep=r->xrayKeepAliveOwned(token);
-            passed=keep.waitForFinished(3000)&&keep.returnValue();
+            passed=awaitReply(keep,3000,out,"heartbeat")&&keep.returnValue();
             if(!passed)break;
-            const auto a=dnsQuery(domain,false), b=dnsQuery(domain,true);
+            out << "DNS fixture " << QString::fromLatin1(domain) << " UDP begin" << Qt::endl;
+            const auto a=dnsQuery(domain,false);
+            out << "DNS fixture UDP completed=" << !a.isEmpty() << " TCP begin" << Qt::endl;
+            const auto b=dnsQuery(domain,true);
+            out << "DNS fixture TCP completed=" << !b.isEmpty() << Qt::endl;
             passed=!a.isEmpty()&&a==b&&(!cycle||mappings.value(domain)==a);
             if(!cycle)mappings.insert(domain,a);
         }
         auto stop=r->xrayStopOwned(token);
-        const bool stopped=stop.waitForFinished(25000)&&stop.returnValue();
+        const bool stopped=awaitReply(stop,25000,out,"stop")&&stop.returnValue();
         auto zero=r->xrayCurrentToken();
-        const bool clean=zero.waitForFinished(3000)&&zero.returnValue()==0;
+        const bool clean=awaitReply(zero,3000,out,"cleared-token")&&zero.returnValue()==0;
         out<<"Service cycle "<<cycle+1<<" DNS and ownership="<<passed<<" orderly stop="<<stopped<<" owner cleared="<<clean<<Qt::endl;
         if(!passed||!stopped||!clean)return 7;
     }

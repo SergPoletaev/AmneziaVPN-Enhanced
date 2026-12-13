@@ -507,7 +507,11 @@ try {
         $since = (Get-Date).AddMinutes(-15)
         Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue |
             Where-Object { $_.Message -match 'AmneziaVPN' } |
-            Select-Object TimeCreated, Id, LevelDisplayName, Message |
+            Select-Object TimeCreated, Id, LevelDisplayName, @{Name='Message';Expression={
+                 # SCM 7045 includes the tunnel command line with ephemeral keys.
+                 # Never archive command lines or profile secrets from SCM events.
+                 if ($_.Id -eq 7045) {'Service installation event (command line omitted)'} else {$_.Message}
+             }} |
             ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-events.json')
         $log = Join-Path $env:ProgramData 'AmneziaVPN\log\AmneziaVPN-service.log'
         if (Test-Path -LiteralPath $log) {

@@ -25,7 +25,9 @@ function Snapshot {
 }
 $before=Snapshot
 $process=$null
+$probeProcess=$null
 $watchdog=$null
+$fixtureError=$null
 $oldEnable=$env:VOPREN_RC13_LAB_ENABLE
 $oldStore=$env:VOPREN_RC13_LAB_STORE
 $oldPath=$env:PATH
@@ -38,33 +40,54 @@ try {
     $env:VOPREN_RC13_LAB_ENABLE='1'
     $env:VOPREN_RC13_LAB_STORE=$store
     $env:PATH="$(Split-Path -Parent $ServiceExe);$oldPath"
-    $process=Start-Process -FilePath $ServiceExe -ArgumentList 'rc13-lab' -WorkingDirectory (Split-Path -Parent $ServiceExe) -PassThru
+    $process=Start-Process -FilePath $ServiceExe -ArgumentList 'rc13-lab' -WorkingDirectory (Split-Path -Parent $ServiceExe) -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-console.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-console.stderr.txt')
     $env:VOPREN_RC13_LAB_ENABLE=$oldEnable
     $env:VOPREN_RC13_LAB_STORE=$oldStore
     # Independent local watchdog; removes the dynamic session by terminating
     # only the exact console fixture if the probe/runner loses connectivity.
-    $watchdogCode='Start-Sleep -Seconds 100; $p=Get-Process -Id '+$process.Id+' -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '''+$ServiceExe.Replace("'","''")+''') {Stop-Process -Id $p.Id -Force}'
+    $watchdogCode='Start-Sleep -Seconds 210; $p=Get-Process -Id '+$process.Id+' -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '''+$ServiceExe.Replace("'","''")+''') {Stop-Process -Id $p.Id -Force}'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watchdogCode))
     $watchdog=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
     Start-Sleep -Seconds 2
-    $p=Start-Process -FilePath $Probe -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-probe.stderr.txt')
-    if (!$p.WaitForExit(85000)) {$p.Kill();throw 'Native service probe timeout'}
-    $p.Refresh()
-    Get-Content -LiteralPath (Join-Path $Evidence 'service-probe.stdout.txt') | Out-Host
-    Get-Content -LiteralPath (Join-Path $Evidence 'service-probe.stderr.txt') | Out-Host
-    if ($p.ExitCode -ne 0) {throw "Native service probe exit $($p.ExitCode)"}
+    if ($process.HasExited) {throw "Installed console service exited before IPC probe: $($process.ExitCode)"}
+    Write-Host "Installed console service PID=$($process.Id)"
+    $probeProcess=Start-Process -FilePath $Probe -PassThru -RedirectStandardOutput (Join-Path $Evidence 'service-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'service-probe.stderr.txt')
+    # Two cycles contain multiple independently bounded RPC and DNS calls.
+    # Keep the outer watchdog beyond their combined legitimate latency.
+    if (!$probeProcess.WaitForExit(180000)) {
+        $probeProcess.Kill()
+        [void]$probeProcess.WaitForExit(5000)
+        throw 'Native service probe exceeded total deadline; see last recorded RPC/DNS phase'
+    }
+    $probeProcess.Refresh()
+    if ($probeProcess.ExitCode -ne 0) {throw "Native service probe exit $($probeProcess.ExitCode)"}
     if (Test-Path -LiteralPath (Join-Path $store 'mapping.lock')) {throw 'Persistent store still locked'}
     if (!(Test-Path -LiteralPath (Join-Path $store 'mapping.jsonl'))) {throw 'No mapping journal'}
     if ((Snapshot) -ne $before -or (Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Routes or DNS not restored after normal stop'}
     Write-Host 'Service-owned session restored routes and DNS before service process termination'
+} catch {
+    $fixtureError=$_.Exception.Message
+    Write-Warning $fixtureError
 } finally {
     $env:VOPREN_RC13_LAB_ENABLE=$oldEnable
     $env:VOPREN_RC13_LAB_STORE=$oldStore
     $env:PATH=$oldPath
-    if ($process -and !$process.HasExited) {Stop-Process -Id $process.Id -Force;[void]$process.WaitForExit(10000)}
+    if ($probeProcess -and !$probeProcess.HasExited) { $probeProcess.Kill(); [void]$probeProcess.WaitForExit(5000) }
+    if ($process -and !$process.HasExited) {
+        Stop-Process -Id $process.Id -Force
+        if (!$process.WaitForExit(10000)) {throw 'Disposable console fixture did not exit; watchdog retained'}
+    }
     if ($watchdog -and !$watchdog.HasExited) {Stop-Process -Id $watchdog.Id -Force}
+    foreach ($file in @('service-probe.stdout.txt','service-probe.stderr.txt')) {
+        $log=Join-Path $Evidence $file
+        if (Test-Path -LiteralPath $log) {Get-Content -LiteralPath $log | Out-Host}
+    }
     Start-Service -Name $service
     (Get-Service $service).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
 }
-if ((Snapshot) -ne $before -or (Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Post-fixture network restoration failed'}
+$restored=((Snapshot) -eq $before -and !(Get-NetAdapter -Name VoPreNDomains -IncludeHidden -ErrorAction SilentlyContinue))
+[ordered]@{network_restored=$restored; fixture_error=$fixtureError; service_running=((Get-Service $service).Status -eq 'Running')} |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Evidence 'service-probe-restoration.json') -Encoding utf8
+if (!$restored) {throw "Post-fixture network restoration failed; prior error: $fixtureError"}
 Write-Host 'Installed service restarted and network baseline preserved'
+if ($fixtureError) {throw $fixtureError}
