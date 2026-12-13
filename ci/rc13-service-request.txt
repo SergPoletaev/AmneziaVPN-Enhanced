@@ -1,1 +1,1 @@
-request=2026-12-13-rc13-service-probe-generated-header-include
+request=2026-12-13-rc13-hardened-exact-artifact-combined-installed-gate

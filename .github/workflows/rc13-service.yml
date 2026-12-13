@@ -15,6 +15,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
       - uses: jurplel/install-qt-action@v3
         with:
           version: '6.10.1'
@@ -36,19 +39,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49034458426
+          run-id: 49050722450
           name: VoPreN-1.0.0-rc13-Windows-x64-VM-ONLY
           path: candidate-package
       - name: Native service-owned session and restoration
         shell: pwsh
-        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'service-evidence') -ExpectedRun 49034458426 -ExpectedCommit 71bd629f1f3ea395e6b5902337596d9111248b73 -ExpectedArtifact 16642794869 -CandidateVersion rc13 -Extended -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe')
+        run: ./stage7/installer-smoke.ps1 -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'service-evidence') -ExpectedRun 49050722450 -ExpectedCommit e27968188ac100608d4c0d70ba307758f30c038e -ExpectedArtifact 16650213342 -CandidateVersion rc13 -Extended -LiveRoutes -NativeTunProbe -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: RC13-native-service-activation-evidence
+          name: RC13-hardened-integrated-evidence
           path: |
             service-evidence/smoke-report.json
             service-evidence/service-probe.*.txt
+            service-evidence/native-tun-probe.*.txt
+            service-evidence/live-route-report.json
             service-evidence/service-log-tail.txt
             service-evidence/sc-final.txt
           if-no-files-found: warn
