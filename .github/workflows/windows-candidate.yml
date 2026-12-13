@@ -540,7 +540,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory awg-source/cmd/vopren-fixture | Out-Null
-          Copy-Item stage34/awg-peer/main.go awg-source/cmd/vopren-fixture/main.go
+          Copy-Item stage34/awg-peer/*.go awg-source/cmd/vopren-fixture/
           Push-Location awg-source
           try {
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
