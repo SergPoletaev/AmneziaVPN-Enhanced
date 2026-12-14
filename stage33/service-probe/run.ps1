@@ -13,8 +13,8 @@ $dnsWorker=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'dns_probe.py')).
 # Before mutating network state, validate the exact Python worker and loopback IO.
 & $python -I -u $dnsWorker --self-test
 if ($LASTEXITCODE -ne 0) {throw 'DNS worker preflight failed'}
-$installed=Join-Path $env:ProgramFiles 'AmneziaVPN\AmneziaVPN-service.exe'
-if ($ServiceExe -ne $installed) {throw 'Unexpected service path'}
+$installed=@((Join-Path $env:ProgramFiles 'AmneziaVPN\AmneziaVPN-service.exe'),(Join-Path $env:ProgramFiles 'VoPreN\AmneziaVPN-service.exe'))
+if ($ServiceExe -notin $installed) {throw 'Unexpected service path'}
 $service='AmneziaVPN-service'
 $record=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
 if (!$record -or $record.PathName.Trim('"') -ne $ServiceExe -or $record.State -ne 'Running') {throw 'Unexpected installed service state'}

@@ -8,7 +8,7 @@ function enhancedRefuse(reason) {
         var lowTemp = temp.toLowerCase();
         var lowTarget = target.toLowerCase();
         var root = String(installer.value("RootDir") || "").replace(/\\/g, "/").toLowerCase();
-        var protectedPaths = [lowTarget, root + "program files/amneziavpn", root + "program files (x86)/amneziavpn"];
+        var protectedPaths = [lowTarget, root + "program files/amneziavpn", root + "program files (x86)/amneziavpn", root + "program files/vopren", root + "program files (x86)/vopren", root + "program files/amneziawg", root + "program files (x86)/amneziawg"];
         var safe = /^[a-z]:\/.+/i.test(temp) && !/(^|\/)\.\.?(\/|$)/.test(temp) && installer.fileExists(temp);
         for (var i = 0; i < protectedPaths.length; ++i) {
             var dir = protectedPaths[i];
@@ -30,7 +30,7 @@ function enhancedRefuse(reason) {
 // This code deliberately throws before any operations are queued.
 function enhancedPreflight(checkTarget) {
     var root = installer.value("RootDir");
-    var paths = [root + "Program Files/AmneziaVPN", root + "Program Files (x86)/AmneziaVPN"];
+    var paths = [root + "Program Files/AmneziaVPN", root + "Program Files (x86)/AmneziaVPN", root + "Program Files/VoPreN", root + "Program Files (x86)/VoPreN", root + "Program Files/AmneziaWG", root + "Program Files (x86)/AmneziaWG"];
     var target = installer.value("TargetDir");
     if (target) paths.push(target);
     if (!root) enhancedRefuse("root unknown");

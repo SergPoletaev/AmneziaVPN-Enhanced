@@ -339,18 +339,81 @@ bool WindowsTunnelService::isRunning()""")
 #endif
 """)
 
+    # Wait for SCM to release the registered name after the owned handle
+    # closes. Never remove a second service in this wait.
+    ts = w+"windowstunnelservice.cpp"
+    rep(ts, "#include <QDateTime>\n", "#include <QDateTime>\n#include <QElapsedTimer>\n")
+    rep(ts, "static bool waitForServiceStatus(SC_HANDLE service, DWORD expectedStatus);", """static bool waitForServiceStatus(SC_HANDLE service, DWORD expectedStatus);
+
+static bool waitForTunnelAbsence(SC_HANDLE scm) {
+  if (!scm) return false;
+  QElapsedTimer timer;
+  timer.start();
+  do {
+    SC_HANDLE existing = OpenService(scm, TUNNEL_SERVICE_NAME, SERVICE_QUERY_STATUS);
+    if (existing) {
+      CloseServiceHandle(existing);
+    } else {
+      const DWORD code = GetLastError();
+      if (code == ERROR_SERVICE_DOES_NOT_EXIST) return true;
+      if (code != ERROR_SERVICE_MARKED_FOR_DELETE) return false;
+    }
+    Sleep(50);
+  } while (timer.elapsed() < 5000);
+  logger.warning() << "VoPreN: tunnel registration is still present";
+  return false;
+}""")
+    rep(ts, '  logger.debug() << "VoPreN AWG tunnel stop completed=" << stopped;',
+        '  if (stopped) stopped = waitForTunnelAbsence((SC_HANDLE)m_scm);\n  logger.debug() << "VoPreN AWG tunnel stop completed=" << stopped;')
+    rep(ts, "  QString serviceCmdline;\n", "  if (!waitForTunnelAbsence(scm)) return false;\n\n  QString serviceCmdline;\n")
+    # The original failure guard double-deletes the worker after its
+    # QThread::finished -> deleteLater connection. Do not delete twice.
+    rep(ts, "    delete m_logworker;\n    m_logworker = nullptr;", "    m_logworker = nullptr;")
+    # WaitNamedPipe must precede opening the pipe; waiting after opening
+    # can fail when the one available instance is already ours.
+    rep(ts, """  HANDLE pipe = CreateFile(tunnelName, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+  if (pipe == INVALID_HANDLE_VALUE) {
+    return QString();
+  }
+
+  auto guard = qScopeGuard([&] { CloseHandle(pipe); });
+  if (!WaitNamedPipe(tunnelName, 1000)) {
+    WindowsUtils::windowsLog("Failed to wait for named pipes");
+    return QString();
+  }""", """  HANDLE pipe = INVALID_HANDLE_VALUE;
+  QElapsedTimer timer;
+  timer.start();
+  do {
+    pipe = CreateFile(tunnelName, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                      OPEN_EXISTING, 0, nullptr);
+    if (pipe != INVALID_HANDLE_VALUE) break;
+    const DWORD error = GetLastError();
+    if (error != ERROR_PIPE_BUSY && error != ERROR_FILE_NOT_FOUND) break;
+    Sleep(50);
+  } while (timer.elapsed() < 3000 && isRunning());
+  if (pipe == INVALID_HANDLE_VALUE) {
+    WindowsUtils::windowsLog("Failed to open tunnel UAPI pipe");
+    return QString();
+  }
+
+  auto guard = qScopeGuard([&] { CloseHandle(pipe); });""")
+    rep(ts, "                 nullptr)) {\n    WindowsUtils::windowsLog(\"Failed to write into the pipe\");",
+        "                 nullptr) || written != DWORD(message.length())) {\n    WindowsUtils::windowsLog(\"Failed to write into the pipe\");")
+
     # Brand the intended install directory. The internal product/settings
     # identifiers stay unchanged. Do not move an existing installation.
     rep("cmake/CPack.cmake", "set(CPACK_PACKAGE_INSTALL_DIRECTORY AmneziaVPN)",
         """if(WIN32)
     set(CPACK_PACKAGE_INSTALL_DIRECTORY VoPreN)
+    set(CPACK_IFW_TARGET_DIRECTORY "@ApplicationsDir@/VoPreN")
 else()
     set(CPACK_PACKAGE_INSTALL_DIRECTORY AmneziaVPN)
 endif()""")
     rep("deploy/installer/qif/controlscript.js", "RC16 - CONTROLLED PILOT",
-        "RC17 - DEVELOPMENT VALIDATION")
+        "RC17 - CONTROLLED PILOT")
     rep("client/ui/qml/Pages2/PageSettingsAbout.qml", "VoPreN 1.0.0 RC16 Pilot",
-        "VoPreN 1.0.0 RC17 Development", count=2)
+        "VoPreN 1.0.0 RC17 Pilot", count=2)
 
     for path, data in changes.items():
         (root / path).write_bytes(data.encode("utf-8"))

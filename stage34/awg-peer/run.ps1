@@ -7,8 +7,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced') {throw 'Disposable hosted Windows runner only'}
 $ServiceExe=(Resolve-Path -LiteralPath $ServiceExe).Path
 $PeerExe=(Resolve-Path -LiteralPath $PeerExe).Path
-$installed=Join-Path $env:ProgramFiles 'AmneziaVPN\AmneziaVPN-service.exe'
-if ($ServiceExe -ne $installed) {throw 'Unexpected service executable'}
+$installed=@((Join-Path $env:ProgramFiles 'AmneziaVPN\AmneziaVPN-service.exe'),(Join-Path $env:ProgramFiles 'VoPreN\AmneziaVPN-service.exe'))
+if ($ServiceExe -notin $installed) {throw 'Unexpected service executable'}
 $name='AmneziaWGTunnel$AmneziaVPN'
 if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Get-NetAdapter -Name AmneziaVPN -IncludeHidden -ErrorAction SilentlyContinue)) {throw 'Existing tunnel; refusing fixture'}
 if (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -like '10.253.72.*'}) {throw 'Fixture network already in use'}

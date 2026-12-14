@@ -35,6 +35,7 @@ function run(opts = {}) {
 run();
 for (const opts of [
     {root:""}, {files:["C:/Program Files/AmneziaVPN"]},
+    {files:["C:/Program Files/VoPreN"]}, {files:["C:/Program Files (x86)/VoPreN/maintenancetool.exe"]}, {files:["C:/Program Files/AmneziaWG/AmneziaVPN.exe"]},
     {files:["C:/Program Files (x86)/AmneziaVPN/maintenancetool.exe"]},
     {service:"AmneziaVPN-service"}, {service:"AmneziaWGTunnel$AmneziaVPN"},
     {scCode:5}, {scCode:1}, {taskCode:1},
@@ -43,7 +44,7 @@ for (const opts of [
 ]) assert.throws(() => run(opts), /ENHANCED_PREFLIGHT_BLOCKED/);
 run({checkTarget:false, files:["C:/Program Files/AmneziaVPN"]});
 assert.throws(() => run({checkTarget:false,files:["C:/Program Files/AmneziaVPN/AmneziaVPN.exe"]}), /ENHANCED_PREFLIGHT_BLOCKED/);
-console.log("11 negative and 2 positive preflight scenarios passed");
+console.log("14 negative and 2 positive preflight scenarios passed");
 
 if (process.argv[2]) {
     const root = process.argv[2];
