@@ -98,8 +98,8 @@ bool WindowsTunnelService::isRunning()""")
     lc = "client/mozilla/localsocketcontroller.cpp"
     lh = "client/mozilla/localsocketcontroller.h"
     rep(lc, "#include <QDateTime>\n", "#include <QDateTime>\n#include <QElapsedTimer>\n")
-    rep(lh, " private:\n  void initializeInternal();",
-        " signals:\n  void transportFailure();\n\n private:\n  void initializeInternal();")
+    rep("client/mozilla/controllerimpl.h", "  void disconnected();",
+        "  void disconnected();\n  void transportFailure();")
     rep(lh, "  uint32_t m_initializingRetry = 0;",
         """  uint32_t m_initializingRetry = 0;
 #ifdef MZ_WINDOWS
@@ -119,6 +119,15 @@ bool WindowsTunnelService::isRunning()""")
   logger.error() << "Error occurred:" << error;
 
   if (m_daemonState == eInitializing)""")
+    rep(lc, """    logger.debug() << "No disconnect, controller is not ready";
+    emit disconnected();
+    return;""", """    logger.debug() << "No disconnect, controller is not ready";
+#ifdef MZ_WINDOWS
+    emit transportFailure();
+#else
+    emit disconnected();
+#endif
+    return;""")
     rep(lc, """  json.insert("type", "deactivate");
   write(json);
   emit disconnected();""",
@@ -182,7 +191,7 @@ bool WindowsTunnelService::isRunning()""")
         """    auto *controller = new LocalSocketController();
     m_impl.reset(controller);
 #ifdef Q_OS_WIN
-    connect(controller, &LocalSocketController::transportFailure, this, [this] {
+    connect(controller, &ControllerImpl::transportFailure, this, [this] {
         setLastError(ErrorCode::AmneziaServiceConnectionFailed);
         emit protocolError(ErrorCode::AmneziaServiceConnectionFailed);
     });
@@ -242,6 +251,8 @@ bool WindowsTunnelService::isRunning()""")
 else()
     set(CPACK_PACKAGE_INSTALL_DIRECTORY AmneziaVPN)
 endif()""")
+    rep("deploy/installer/qif/controlscript.js", "RC16 - CONTROLLED PILOT",
+        "RC17 - DEVELOPMENT VALIDATION")
     rep("client/ui/qml/Pages2/PageSettingsAbout.qml", "VoPreN 1.0.0 RC16 Pilot",
         "VoPreN 1.0.0 RC17 Development", count=2)
 

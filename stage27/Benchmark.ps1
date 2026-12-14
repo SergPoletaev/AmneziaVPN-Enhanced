@@ -36,7 +36,7 @@ Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=[Windows.Forms.Form]::new()
 $form.Text='VoPreN Routing Benchmark 5 — RC15 / RC16 / RC17'
-$form.ClientSize=[Drawing.Size]::new(760,750)
+$form.ClientSize=[Drawing.Size]::new(760,790)
 $form.StartPosition='CenterScreen'
 $form.Font=[Drawing.Font]::new('Segoe UI',10)
 $form.AutoScroll=$true
@@ -59,10 +59,11 @@ $repeat=Combo @('1','2','3') 446 406 298
 [void](Label 'Маршрутизация (отметка оператора)' 16 443 728 24)
 $policy=Combo @('Не указано','Обычная','Динамические домены и маски') 16 468 410
 $focus=[Windows.Forms.CheckBox]::new();$focus.Text='Отдельный замер';$focus.SetBounds(446,468,298,32);$form.Controls.Add($focus)
-$run=Button 'Выполнить проверку' 16 512 240
-$open=Button 'Открыть папку отчёта' 270 512 240
-$status=Label 'Готово. Начните с режима 1 или выберите отдельный замер.' 16 562 728 80
-[void](Label 'Отчёт содержит публичные имена хостов, количество ресурсов, ошибки, время и признаки выбранного маршрута. Не содержит IP-адресов, cookies, заголовков, URL-параметров или содержимого страниц. Маршрут Windows — косвенный признак, не доказательство обхода VPN.' 16 648 728 88)
+$familyProbe=[Windows.Forms.CheckBox]::new();$familyProbe.Text='Дополнительно: DNS и IPv4/IPv6 (медленнее)';$familyProbe.SetBounds(16,505,728,30);$form.Controls.Add($familyProbe)
+$run=Button 'Выполнить проверку' 16 550 240
+$open=Button 'Открыть папку отчёта' 270 550 240
+$status=Label 'Готово. Начните с режима 1 или выберите отдельный замер.' 16 600 728 80
+[void](Label 'Отчёт содержит публичные имена хостов, количество ресурсов, ошибки, время и признаки выбранного маршрута. Не содержит IP-адресов, cookies, заголовков, URL-параметров или содержимого страниц. Маршрут Windows — косвенный признак, не доказательство обхода VPN.' 16 686 728 88)
 $script:busy=$false
 $script:refs=@{}
 $script:phaseProtocol=$null
@@ -96,7 +97,7 @@ $run.Add_Click({
     if(!$focused -and $index -ge 2 -and !$script:done.ContainsKey('full_tunnel')){$status.Text='Сначала полностью выполните режим 2.';return}
     if(!$focused -and $index -eq 3 -and !$script:done.ContainsKey('direct_exceptions')){$status.Text='Сначала полностью выполните режим 3.';return}
     if([Windows.Forms.MessageBox]::Show('Режим VoPreN уже выставлен? Во время теста не переключайте VPN. Будут открыты только выбранные публичные сайты и два сервиса определения IP.','Подтверждение','YesNo','Question') -ne 'Yes'){return}
-    $script:busy=$true;$run.Enabled=$false;$mode.Enabled=$false;$protocol.Enabled=$false;$sites.Enabled=$false;$version.Enabled=$false;$repeat.Enabled=$false;$focus.Enabled=$false;$policy.Enabled=$false
+    $script:busy=$true;$run.Enabled=$false;$mode.Enabled=$false;$protocol.Enabled=$false;$sites.Enabled=$false;$version.Enabled=$false;$repeat.Enabled=$false;$focus.Enabled=$false;$policy.Enabled=$false;$familyProbe.Enabled=$false
     try{
         if($index -eq 0 -or $focused){
             $script:refs=@{};$script:phaseProtocol=$proto;$script:suiteKey=$key;$script:clientLabel=$label;$script:clientIdentity=$identity;$script:suiteId=[Guid]::NewGuid().ToString('N');$script:done=@{}
@@ -123,6 +124,11 @@ $run.Add_Click({
                 $i++;$status.Text="Проверка $i из $($chosen.Count*$repeats): $(Get-PublicHost $url)"
                 [Windows.Forms.Application]::DoEvents()
                 $result=Test-Page $url
+                if($familyProbe.Checked){
+                    $status.Text="DNS / IPv4 / IPv6: $(Get-PublicHost $url)"
+                    [Windows.Forms.Application]::DoEvents()
+                    try{$result.endpoint_probe=Measure-PublicEndpoint $url}catch{$result.endpoint_probe=@{state='probe_failed'}}
+                }
                 Write-Result ([ordered]@{schema=2;benchmark_version=5;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;sample=$sample;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
             }
         }
@@ -130,6 +136,6 @@ $run.Add_Click({
         $script:done[$phase]=$true
         $status.Text="Режим завершён: $phase. Отчёт сохранён. Не закрывайте окно между режимами; выберите следующий."
     }catch{$status.Text='Ошибка запуска или записи отчёта. Проверьте наличие Chrome и доступ к папке.'}
-    finally{Stop-BenchmarkChrome;$script:busy=$false;$run.Enabled=$true;$mode.Enabled=$true;$protocol.Enabled=$true;$sites.Enabled=$true;$version.Enabled=$true;$repeat.Enabled=$true;$focus.Enabled=$true;$policy.Enabled=$true}
+    finally{Stop-BenchmarkChrome;$script:busy=$false;$run.Enabled=$true;$mode.Enabled=$true;$protocol.Enabled=$true;$sites.Enabled=$true;$version.Enabled=$true;$repeat.Enabled=$true;$focus.Enabled=$true;$policy.Enabled=$true;$familyProbe.Enabled=$true}
 })
 try{[void]$form.ShowDialog()}finally{Stop-BenchmarkChrome;$form.Dispose()}

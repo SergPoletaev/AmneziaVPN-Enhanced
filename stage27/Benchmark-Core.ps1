@@ -214,6 +214,46 @@ function Send-Cdp([string]$method,$parameters=@{},[int]$timeout=20){
     throw ('CDP command timeout: '+$method)
 }
 # Observational classification only. Never solve or bypass verification.
+# Optional, bounded read-only address family measurements. No forced IPs,
+# network settings, custom resolvers, credentials or redirects.
+function Measure-PublicEndpoint([string]$url){
+    $uri=[Uri]$url
+    if($uri.Scheme -ne 'https' -or !$uri.IsDefaultPort -or $uri.UserInfo -or $uri.Query -or $uri.Fragment){throw 'Expected public HTTPS URL'}
+    $hostName=$uri.IdnHost
+    $result=[ordered]@{host=$hostName;dns=@{};https=@{}}
+    foreach($family in @('A','AAAA')){
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        $answers=@();$state='no_answer'
+        try{
+            $answers=@(Resolve-DnsName -Name $hostName -Type $family -DnsOnly -QuickTimeout -ErrorAction Stop|Where-Object {$_.Type -eq $family -and $_.IPAddress}|Select-Object -ExpandProperty IPAddress -Unique)
+            if($answers.Count){$state='answered'}
+        }catch{$state='lookup_failed'}
+        $result.dns[$family]=@{state=$state;answer_count=$answers.Count;wall_ms=[Math]::Round($timer.Elapsed.TotalMilliseconds)}
+        # Record only aggregate interface hints, not IPs.
+        $hints=@{}
+        foreach($ip in @($answers|Select-Object -First 32)){
+            $hint=Get-RouteHint $ip
+            if(!$hints.ContainsKey($hint)){$hints[$hint]=0};$hints[$hint]++
+        }
+        $result.dns[$family].route_hints=$hints
+    }
+    foreach($family in @('4','6')){
+        $format='%{http_code}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}|%{time_total}'
+        $raw=& curl.exe "-$family" --head --silent --noproxy '*' --connect-timeout 4 --max-time 9 --output NUL --write-out $format $url 2>$null
+        $code=$LASTEXITCODE
+        $v=([string]($raw -join '')).Split('|')
+        $item=[ordered]@{curl_exit=$code;http_status=$null;dns_ms=$null;connect_ms=$null;tls_ms=$null;ttfb_ms=$null;total_ms=$null}
+        if($v.Count -eq 6 -and $v[0] -match '^\d{3}$'){
+            $item.http_status=[int]$v[0]
+            foreach($pair in @(@('dns_ms',1),@('connect_ms',2),@('tls_ms',3),@('ttfb_ms',4),@('total_ms',5))){
+                $number=0.0
+                if([double]::TryParse($v[$pair[1]],[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$number) -and $number -gt 0){$item[$pair[0]]=[Math]::Round($number*1000,1)}
+            }
+        }
+        $result.https[$family]=$item
+    }
+    return $result
+}
 function Get-PageClassification($metrics,$documents,[string]$issue){
     if($metrics -and $metrics.challenge_visible -eq $true){return 'verification_page'}
     $main=@($documents|Where-Object {$_.main_document -eq $true -and $_.is_redirect -ne $true})
@@ -270,6 +310,8 @@ function Test-Page([string]$Url){
     $elapsed=[Math]::Round($watch.Elapsed.TotalMilliseconds)
     $rows=@(foreach($entry in $script:Requests.Values){
         $entry.route=Get-RouteHint $entry.remote_ip
+        $address=$null
+        $entry.address_family=if([Net.IPAddress]::TryParse([string]$entry.remote_ip,[ref]$address)){if($address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork){'IPv4'}else{'IPv6'}}else{'unknown'}
         [pscustomobject]$entry
     })
     $counts=@{
@@ -294,8 +336,9 @@ function Test-Page([string]$Url){
     $transfers=@($rows|Where-Object {$null -ne $_.encoded_bytes})
     $bytes=if($transfers.Count){[double](($transfers|Measure-Object -Property encoded_bytes -Sum).Sum)}else{$null}
     $http=@($rows|Group-Object http_protocol|ForEach-Object {@{protocol=$_.Name;count=$_.Count}})
+    $families=@($rows|Group-Object address_family|ForEach-Object {@{family=$_.Name;count=$_.Count;pending=@($_.Group|Where-Object {!$_.finished}).Count;network_errors=@($_.Group|Where-Object {$_.failed}).Count}})
     $classification=Get-PageClassification $metrics $documents $issue
-    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;classification=$classification;eligible_for_page_comparison=($classification -eq 'loaded_no_challenge_detected');issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources;transfer=@{encoded_bytes=$bytes;measured_requests=$transfers.Count;http_protocols=$http}}
+    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;classification=$classification;address_families=$families;eligible_for_page_comparison=($classification -eq 'loaded_no_challenge_detected');issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources;transfer=@{encoded_bytes=$bytes;measured_requests=$transfers.Count;http_protocols=$http}}
 }
 function Get-Egress([string]$url){
     try{
