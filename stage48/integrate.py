@@ -94,10 +94,10 @@ bool WindowsTunnelService::isRunning()""")
         "  return !m_routeMonitor || m_routeMonitor->deleteExclusionRoute(prefix);")
 
     # Windows local socket: wait for completion of the existing operation.
-    # A short waitForReadyRead timeout is not a transport failure.
+    # Process Qt events with a bounded acknowledgement wait, never poll the Windows pipe synchronously.
     lc = "client/mozilla/localsocketcontroller.cpp"
     lh = "client/mozilla/localsocketcontroller.h"
-    rep(lc, "#include <QDateTime>\n", "#include <QDateTime>\n#include <QElapsedTimer>\n")
+    rep(lc, "#include <QDateTime>\n", "#include <QDateTime>\n#include <QEventLoop>\n#include <QPointer>\n")
     rep(lh, "  LocalSocketController();", "  explicit LocalSocketController(const QString &testEndpoint = QString());")
     rep(lh, "  QLocalSocket* m_socket = nullptr;", "  const QString m_testEndpoint;\n  QLocalSocket* m_socket = nullptr;")
     rep(lc, "LocalSocketController::LocalSocketController() {",
@@ -143,17 +143,30 @@ bool WindowsTunnelService::isRunning()""")
     emit transportFailure();
     return;
   }
+  if (m_stopAwaiting) return;
   m_stopAwaiting = true;
   m_stopAcknowledged = m_stopFailed = false;
+  QPointer<LocalSocketController> alive(this);
+  QEventLoop loop;
+  QTimer deadline;
+  deadline.setSingleShot(true);
+  QTimer completion;
+  completion.setInterval(20);
+  QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+  QObject::connect(&completion, &QTimer::timeout, &loop, [&] {
+    if (!alive || alive->m_stopAcknowledged || alive->m_stopFailed ||
+        alive->m_socket->state() != QLocalSocket::ConnectedState)
+      loop.quit();
+  });
+  QObject::connect(this, &QObject::destroyed, &loop, &QEventLoop::quit);
+  deadline.start(35000);
+  completion.start();
   write(json);
-  QElapsedTimer deadline;
-  deadline.start();
-  while (!m_stopAcknowledged && !m_stopFailed && deadline.elapsed() < 35000) {
-    if (m_socket->bytesAvailable()) readData();
-    else if (m_socket->state() == QLocalSocket::ConnectedState)
-      m_socket->waitForReadyRead(250);
-    else m_stopFailed = true;
-  }
+  // Let Qt deliver readyRead and errorOccurred on its normal event path.
+  // Do not invoke readData recursively or call waitForReadyRead on the pipe.
+  if (alive && !m_stopAcknowledged && !m_stopFailed)
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+  if (!alive) return;
   m_stopAwaiting = false;
   if (m_stopAcknowledged && !m_stopFailed) disconnectInternal();
   else {
@@ -249,76 +262,77 @@ bool WindowsTunnelService::isRunning()""")
     m_impl->deactivate();
     return ErrorCode::NoError;""")
 
-    # Exercise actual controller with a local fake daemon, no elevated
-    # operations or VPN adapter. A delayed acknowledgement must not be
-    # reported optimistically. Recreate the client three times.
+    # A real local socket with an event-driven fixture. Avoid synchronous
+    # waits and cross-thread pipe lifetime in both the test and controller.
     test = "client/tests/testLocalSocketController.cpp"
-    rep(test, "#include <QUuid>", "#include <QUuid>\n#include <QThread>\n#include <QScopedPointer>\n#include <QSemaphore>\n#include <QSignalSpy>\n#include <QElapsedTimer>\n#include <atomic>")
+    rep(test, "#include <QUuid>", "#include <QUuid>\n#include <QSignalSpy>\n#include <QElapsedTimer>\n#include <QTimer>")
     rep(test, "private slots:\n", """private slots:
 #ifdef Q_OS_WIN
+    void stopAcknowledgement_data()
+    {
+        QTest::addColumn<bool>("reject");
+        QTest::newRow("cycle-1") << false;
+        QTest::newRow("cycle-2") << false;
+        QTest::newRow("cycle-3") << false;
+        QTest::newRow("daemon-rejects") << true;
+    }
     void stopAcknowledgement()
     {
-        for (int cycle = 0; cycle < 3; ++cycle) {
-            const QString channel = QStringLiteral("vopren-ack-test-")
-                + QUuid::createUuid().toString(QUuid::WithoutBraces);
-            QSemaphore ready;
-            std::atomic_bool served{false};
-            QScopedPointer<QThread> worker(QThread::create([&] {
-                QLocalServer server;
-                const bool listening = server.listen(channel);
-                ready.release();
-                if (!listening || !server.waitForNewConnection(5000)) return;
-                QLocalSocket *socket = server.nextPendingConnection();
-                auto readCommand = [&]() {
-                    QByteArray bytes;
-                    QElapsedTimer timer; timer.start();
-                    while (!bytes.contains('\\n') && timer.elapsed() < 5000) {
-                        if (socket->bytesAvailable() || socket->waitForReadyRead(100))
-                            bytes += socket->readAll();
+        QFETCH(bool, reject);
+        const QString channel = QStringLiteral("vopren-ack-test-")
+            + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QLocalServer server;
+        QByteArray pending;
+        bool sawStatus = false;
+        bool sawStop = false;
+        bool sentReply = false;
+        QVERIFY(server.listen(channel));
+        QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            if (!socket) return;
+            const auto receive = [&, socket] {
+                pending += socket->readAll();
+                int newline;
+                while ((newline = pending.indexOf('\\n')) >= 0) {
+                    const QByteArray line = pending.left(newline);
+                    pending.remove(0, newline + 1);
+                    const auto type = QJsonDocument::fromJson(line).object().value("type").toString();
+                    if (type == QStringLiteral("status")) {
+                        sawStatus = true;
+                        socket->write("{\\\"type\\\":\\\"status\\\",\\\"connected\\\":false}\\n");
+                        socket->flush();
+                    } else if (type == QStringLiteral("deactivate") && !sawStop) {
+                        sawStop = true;
+                        QTimer::singleShot(250, socket, [&, socket] {
+                            sentReply = true;
+                            socket->write(reject
+                                ? "{\\\"type\\\":\\\"backendFailure\\\",\\\"errorCode\\\":1}\\n"
+                                : "{\\\"type\\\":\\\"disconnected\\\"}\\n");
+                            socket->flush();
+                        });
                     }
-                    return QJsonDocument::fromJson(bytes.trimmed()).object().value("type").toString();
-                };
-                if (readCommand() != QStringLiteral("status")) return;
-                socket->write("{\\\"type\\\":\\\"status\\\",\\\"connected\\\":false}\\n");
-                socket->flush();
-                if (readCommand() != QStringLiteral("deactivate")) return;
-                QThread::msleep(250);
-                socket->write("{\\\"type\\\":\\\"disconnected\\\"}\\n");
-                socket->flush();
-                if (socket->bytesToWrite()) socket->waitForBytesWritten(1000);
-                served = true;
-                // Keep the connection alive until the acknowledgement is read.
-                socket->waitForDisconnected(2000);
-            }));
-            worker->start();
-            ready.acquire();
-            bool initialized = false;
-            int disconnectCount = 0, errors = 0;
-            qint64 elapsed = -1;
-            {
-                LocalSocketController controller(channel);
-                QSignalSpy init(&controller, &ControllerImpl::initialized);
-                QSignalSpy disconnected(&controller, &ControllerImpl::disconnected);
-                QSignalSpy failure(&controller, &ControllerImpl::transportFailure);
-                controller.initialize(nullptr, nullptr);
-                initialized = (!init.isEmpty() || init.wait(5000))
-                    && init.first().at(0).toBool() && !init.first().at(1).toBool();
-                if (initialized) {
-                    QElapsedTimer timer; timer.start();
-                    controller.deactivate();
-                    elapsed = timer.elapsed();
                 }
-                disconnectCount = disconnected.count();
-                errors = failure.count();
-            }
-            worker->wait();
-            QVERIFY(initialized);
-            QVERIFY(served.load());
-            QCOMPARE(disconnectCount, 1);
-            QCOMPARE(errors, 0);
-            QVERIFY2(elapsed >= 200, "Controller acknowledged before daemon");
-            QVERIFY(elapsed < 5000);
-        }
+            };
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, receive);
+            if (socket->bytesAvailable()) receive();
+        });
+        LocalSocketController controller(channel);
+        QSignalSpy init(&controller, &ControllerImpl::initialized);
+        QSignalSpy disconnected(&controller, &ControllerImpl::disconnected);
+        QSignalSpy failure(&controller, &ControllerImpl::transportFailure);
+        controller.initialize(nullptr, nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(init.count(), 1, 5000);
+        QVERIFY(init.first().at(0).toBool());
+        QVERIFY(!init.first().at(1).toBool());
+        QVERIFY(sawStatus);
+        QElapsedTimer timer; timer.start();
+        controller.deactivate();
+        QVERIFY(sawStop);
+        QVERIFY(sentReply);
+        QVERIFY2(timer.elapsed() >= 200, "Controller completed before daemon reply");
+        QVERIFY(timer.elapsed() < 5000);
+        QCOMPARE(disconnected.count(), reject ? 0 : 1);
+        QCOMPARE(failure.count(), reject ? 1 : 0);
     }
 #endif
 """)

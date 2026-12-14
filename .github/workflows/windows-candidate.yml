@@ -320,17 +320,33 @@ jobs:
         with:
           path: ${{ runner.temp }}/enhanced-conan-packages.tgz
           key: ${{ steps.conan-cache.outputs.cache-primary-key }}
+      - name: Build and validate LocalSocketController before full compile
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          cmake --build deploy/build --config Release --target test_local_socket_controller -- /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $test=(Resolve-Path deploy/build/client/Release/test_local_socket_controller.exe).Path
+          $report=Join-Path $env:RUNNER_TEMP 'local-socket-test.txt'
+          $xml=Join-Path $env:RUNNER_TEMP 'local-socket-test.xml'
+          Push-Location (Split-Path $test -Parent)
+          try {
+            & $test -o "$report,txt" -o "$xml,xml"
+            $code=$LASTEXITCODE
+          } finally { Pop-Location }
+          if(Test-Path $report){Get-Content $report | Out-Host}
+          if($code -ne 0){throw "LocalSocketController exit code: $code"}
+          if(!(Test-Path $xml)){throw 'Missing Qt test evidence'}
+          [xml]$result=Get-Content $xml -Raw
+          $rows=@($result.TestCase.TestFunction | Where-Object name -eq 'stopAcknowledgement' | ForEach-Object {$_.Incident} | Where-Object type -eq 'pass')
+          foreach($tag in @('cycle-1','cycle-2','cycle-3','daemon-rejects')){
+            if(@($rows|Where-Object DataTag -eq $tag).Count -ne 1){throw "Missing acknowledgement PASS: $tag"}
+          }
       - name: Compile client and service (no subscriber credentials)
         working-directory: candidate
         shell: pwsh
         run: |
           cmake --build deploy/build --config Release -- /m
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run targeted LocalSocketController unit test
-        working-directory: candidate
-        shell: pwsh
-        run: |
-          ctest --test-dir deploy/build/client/tests -C Release -R '^LocalSocketControllerTest$' --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run bulk import regression tests
         if: needs.audit.outputs.bulk == 'true'
