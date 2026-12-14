@@ -1,0 +1,80 @@
+name: RC16 evidence verification and Offline Assistant 4
+on:
+  push:
+    branches: [main]
+    paths: [ci/offline-assistant-4-request.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-and-kit:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49179940737
+          name: RC16-installer-migration-runtime-evidence
+          path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49179940737
+          name: VoPreN-1.0.0-rc16-Windows-x64-PILOT
+          path: package
+      - name: Verify exact previously uploaded installer and all mandatory runtime gates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $m=Get-Content evidence/migration-report.json -Raw|ConvertFrom-Json
+          $s=Get-Content evidence/enhanced-smoke/smoke-report.json -Raw|ConvertFrom-Json
+          $hash='299f7bfec4af5859542e8ae04ee19ff0f2e7e5a9969fef86cac8e215e9ca1901'
+          if($m.candidate_run -ne 49179940737 -or $m.candidate_artifact -ne 16704384914 -or $m.candidate_sha256 -cne $hash -or $m.rollback_run -ne 49159095135 -or $m.rollback_artifact -ne 16695849480){throw 'Migration provenance mismatch'}
+          if($s.candidate_run -ne 49179940737 -or $s.artifact_id -ne 16704384914 -or $s.candidate_commit -cne 'ad45fdc047cdeb12759af5d28f8cdcfd4c2d201c' -or $s.installer_sha256 -cne $hash){throw 'Smoke provenance mismatch'}
+          foreach($key in @('passed','rollback_provenance_verified','candidate_sha256_verified','enhanced_lifecycle_passed','rc15_reinstalled','rc15_binary_restored','rc15_service_restored','rc15_service_binary_restored','rc15_client_restarted','marker_after_rollback')){
+            if($m.$key -ne $true){throw "Migration gate failed: $key"}
+          }
+          foreach($key in @('passed','checksum','clean_lifecycle_passed','live_routes_passed','awg_peer_probe_passed','pilot_native_disabled_verified','synthetic_settings_retained','no_services_after_uninstall','no_installed_binaries_after_uninstall','no_processes_after_uninstall')){
+            if($s.$key -ne $true){throw "Smoke gate failed: $key"}
+          }
+          if($m.error -or $m.rollback_error -or $s.error -or $m.working_pc_approved -ne $false -or $m.actual_tunnel_verified -ne $false){throw 'Unexpected approval or error'}
+          $exe='package/VoPreN_1.0.0-rc16_WINDOWS-X64_PILOT.exe'
+          if((Get-FileHash -LiteralPath $exe).Hash -ine $hash){throw 'Installer mismatch'}
+          $routes=Get-Content evidence/enhanced-smoke/live-route-report.json -Raw|ConvertFrom-Json
+          if(@($routes|Where-Object {$_.requested -eq 50000 -and $_.passed -eq $true -and $_.routes_after_delete.total -eq 0}).Count -ne 1){throw '50k route evidence missing'}
+          New-Item -ItemType Directory kit|Out-Null
+          Copy-Item package/Routing-Benchmark kit/Benchmark -Recurse
+          Copy-Item package/CDN-presets kit/CDN-presets -Recurse
+          foreach($name in @('START.cmd','Assistant.ps1','Common.ps1','README-RU.txt')){Copy-Item (Join-Path stage47 $name) kit/}
+          Copy-Item evidence/migration-report.json kit/CI-Migration-Report.json
+          Copy-Item evidence/enhanced-smoke/smoke-report.json kit/CI-Smoke-Report.json
+          Write-Host 'Archived runtime reports and exact installer verified. No VPN rebuild or repeat installation.'
+      - name: Validate readiness and packaged scripts
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in @(Get-ChildItem stage47 -Filter *.ps1)+@(Get-ChildItem kit/Benchmark -Filter *.ps1)){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          & ./stage47/Test-Assistant.ps1
+          . ./kit/Common.ps1
+          if(!(Test-PinnedFile './package/VoPreN_1.0.0-rc16_WINDOWS-X64_PILOT.exe' $script:CandidateHash)){throw 'Assistant pin mismatch'}
+          & ./kit/Assistant.ps1 -SelfTest
+      - name: Generate kit checksums
+        shell: pwsh
+        run: |
+          $root=(Resolve-Path kit).Path
+          Get-ChildItem kit -Recurse -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($root,$_.FullName))" } | Set-Content kit/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoPreN-RC16-Offline-Assistant-4
+          path: kit/
+          if-no-files-found: error
+          retention-days: 7
