@@ -199,7 +199,12 @@ void IpSplitTunnelingController::setFastDomainTrialEnabled(bool enabled)
 
 bool IpSplitTunnelingController::isDynamicDomainRoutingEnabled() const""")
     rep(split+".h","    void dynamicDomainRoutingEnabledChanged();","    void dynamicDomainRoutingEnabledChanged();\n    void fastDomainTrialEnabledChanged();")
-    rep(split+".h","    bool isDynamicDomainRoutingEnabled() const;","    Q_PROPERTY(bool fastDomainTrialEnabled READ isFastDomainTrialEnabled WRITE setFastDomainTrialEnabled NOTIFY fastDomainTrialEnabledChanged)\n    bool isDynamicDomainRoutingEnabled() const;")
+    # Qt properties belong to the class's metadata declarations, not slots.
+    rep(split+".h","    Q_PROPERTY(int routeMode READ getRouteMode WRITE setRouteMode NOTIFY routeModeChanged)",
+        "    Q_PROPERTY(int routeMode READ getRouteMode WRITE setRouteMode NOTIFY routeModeChanged)\n    Q_PROPERTY(bool fastDomainTrialEnabled READ isFastDomainTrialEnabled WRITE setFastDomainTrialEnabled NOTIFY fastDomainTrialEnabledChanged)")
+    header=changes[split+".h"]
+    if header.index("Q_PROPERTY(bool fastDomainTrialEnabled") > header.index("public slots:"):
+        raise RuntimeError("Fast-domain property must precede slots")
     rep(split+".cpp","bool IpSplitTunnelingUiController::isDynamicDomainRoutingEnabled() const","""bool IpSplitTunnelingUiController::isFastDomainTrialEnabled() const
 {
     return m_ipSplitTunnelingController->isFastDomainTrialEnabled();

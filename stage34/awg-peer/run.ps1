@@ -142,7 +142,10 @@ try {
         $env:PATH="$(Split-Path -Parent $ServiceExe);$oldPath"
         $args=@(('"'+$python+'"'),('"'+$worker+'"'),('"'+$direct.InterfaceAlias+'"'),$direct.IPAddress,"$dnsPort")
         $overlay=Start-Process -FilePath $OverlayProbe -ArgumentList $args -PassThru -RedirectStandardOutput (Join-Path $Evidence 'overlay-probe.stdout.txt') -RedirectStandardError (Join-Path $Evidence 'overlay-probe.stderr.txt')
-        if (!$overlay.WaitForExit(180000)) {
+        # The final A/B suite adds four complete installed-overlay cycles.
+        # Keep the old deadline for ordinary runs, extend only the full trial.
+        $overlayDeadline=if($env:VOPREN_FINAL_ROUTING_TRIAL -eq '1'){480000}else{180000}
+        if (!$overlay.WaitForExit($overlayDeadline)) {
             $overlay.Kill($true)
             [void]$overlay.WaitForExit(5000)
             throw 'AWG overlay probe deadline'
