@@ -1,2 +1,2 @@
-mode=package
-request=2026-12-14-rc16-consolidated-cdn-timing-vless-dual-mode-preflight-qml-fix
+mode=rc17-validation
+request=2026-12-14-rc17-acknowledgement-benchmark5-validation

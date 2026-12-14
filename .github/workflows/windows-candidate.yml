@@ -15,6 +15,7 @@ on:
           - windows
           - domain
           - package
+          - rc17-validation
         default: audit
         required: true
 permissions:
@@ -30,6 +31,7 @@ jobs:
       package: ${{ steps.mode.outputs.package }}
       bulk: ${{ steps.mode.outputs.bulk }}
       compile: ${{ steps.mode.outputs.compile }}
+      validation_only: ${{ steps.mode.outputs.validation_only }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -48,18 +50,21 @@ jobs:
           package=false
           bulk=false
           compile=false
+          validation_only=false
           case "$REQUEST_MODE" in
             audit) ;;
             bulk-audit) domain=true; bulk=true ;;
             windows) compile=true; bulk=true ;;
             domain) domain=true; bulk=true; compile=true ;;
             package) domain=true; bulk=true; compile=true; package=true ;;
+            rc17-validation) domain=true; bulk=true; compile=true; package=true; validation_only=true ;;
             *) echo "Invalid candidate mode: $REQUEST_MODE"; exit 1 ;;
           esac
           echo "domain=$domain" >> "$GITHUB_OUTPUT"
           echo "package=$package" >> "$GITHUB_OUTPUT"
           echo "bulk=$bulk" >> "$GITHUB_OUTPUT"
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
+          echo "validation_only=$validation_only" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
           python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py stage45/integrate.py stage48/integrate.py diagnostics/integrate.py
@@ -253,7 +258,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && needs.audit.outputs.package == 'true'
         with:
-          name: RC16-native-diagnostic-test-evidence
+          name: ${{ needs.audit.outputs.validation_only == 'true' && 'RC17-native-diagnostic-test-evidence' || 'RC16-native-diagnostic-test-evidence' }}
           path: |
             diagnostics-build/*Test.txt
             diagnostics-build/*Test.xml
@@ -456,7 +461,7 @@ jobs:
             & ./stage27/Benchmark.ps1 -SelfTest -FixtureUrl "http://127.0.0.1:$port/"
           }finally{if(!$server.HasExited){Stop-Process -Id $server.Id -Force};$server.Dispose()}
       - name: Package unsigned Windows x64 test installer
-        if: needs.audit.outputs.package == 'true'
+        if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
         working-directory: candidate
         shell: pwsh
         run: |
@@ -496,7 +501,7 @@ jobs:
           Copy-Item ../stage16/production-public-profile.json "$out/production-public-profile.json"
       - name: Upload only the test installer and evidence
         id: package_artifact
-        if: needs.audit.outputs.package == 'true'
+        if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: VoPreN-1.0.0-rc16-Windows-x64-PILOT
@@ -545,7 +550,7 @@ jobs:
           }
   smoke:
     needs: [audit, compile]
-    if: needs.audit.outputs.package == 'true' && needs.compile.result == 'success'
+    if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true' && needs.compile.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:

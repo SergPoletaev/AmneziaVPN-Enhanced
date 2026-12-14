@@ -98,6 +98,12 @@ bool WindowsTunnelService::isRunning()""")
     lc = "client/mozilla/localsocketcontroller.cpp"
     lh = "client/mozilla/localsocketcontroller.h"
     rep(lc, "#include <QDateTime>\n", "#include <QDateTime>\n#include <QElapsedTimer>\n")
+    rep(lh, "  LocalSocketController();", "  explicit LocalSocketController(const QString &testEndpoint = QString());")
+    rep(lh, "  QLocalSocket* m_socket = nullptr;", "  const QString m_testEndpoint;\n  QLocalSocket* m_socket = nullptr;")
+    rep(lc, "LocalSocketController::LocalSocketController() {",
+        "LocalSocketController::LocalSocketController(const QString &testEndpoint) : m_testEndpoint(testEndpoint) {")
+    rep(lc, '  logger.debug() << "Connecting to:" << path;',
+        '  if (!m_testEndpoint.isEmpty()) path = m_testEndpoint;\n  logger.debug() << "Connecting to:" << path;')
     rep("client/mozilla/controllerimpl.h", "  void disconnected();",
         "  void disconnected();\n  void transportFailure();")
     rep(lh, "  uint32_t m_initializingRetry = 0;",
@@ -242,6 +248,80 @@ bool WindowsTunnelService::isRunning()""")
 #endif
     m_impl->deactivate();
     return ErrorCode::NoError;""")
+
+    # Exercise actual controller with a local fake daemon, no elevated
+    # operations or VPN adapter. A delayed acknowledgement must not be
+    # reported optimistically. Recreate the client three times.
+    test = "client/tests/testLocalSocketController.cpp"
+    rep(test, "#include <QUuid>", "#include <QUuid>\n#include <QThread>\n#include <QScopedPointer>\n#include <QSemaphore>\n#include <QSignalSpy>\n#include <QElapsedTimer>\n#include <atomic>")
+    rep(test, "private slots:\n", """private slots:
+#ifdef Q_OS_WIN
+    void stopAcknowledgement()
+    {
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            const QString channel = QStringLiteral("vopren-ack-test-")
+                + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            QSemaphore ready;
+            std::atomic_bool served{false};
+            QScopedPointer<QThread> worker(QThread::create([&] {
+                QLocalServer server;
+                const bool listening = server.listen(channel);
+                ready.release();
+                if (!listening || !server.waitForNewConnection(5000)) return;
+                QLocalSocket *socket = server.nextPendingConnection();
+                auto readCommand = [&]() {
+                    QByteArray bytes;
+                    QElapsedTimer timer; timer.start();
+                    while (!bytes.contains('\\n') && timer.elapsed() < 5000) {
+                        if (socket->bytesAvailable() || socket->waitForReadyRead(100))
+                            bytes += socket->readAll();
+                    }
+                    return QJsonDocument::fromJson(bytes.trimmed()).object().value("type").toString();
+                };
+                if (readCommand() != QStringLiteral("status")) return;
+                socket->write("{\\\"type\\\":\\\"status\\\",\\\"connected\\\":false}\\n");
+                socket->flush();
+                if (readCommand() != QStringLiteral("deactivate")) return;
+                QThread::msleep(250);
+                socket->write("{\\\"type\\\":\\\"disconnected\\\"}\\n");
+                socket->flush();
+                if (socket->bytesToWrite()) socket->waitForBytesWritten(1000);
+                served = true;
+                // Keep the connection alive until the acknowledgement is read.
+                socket->waitForDisconnected(2000);
+            }));
+            worker->start();
+            ready.acquire();
+            bool initialized = false;
+            int disconnectCount = 0, errors = 0;
+            qint64 elapsed = -1;
+            {
+                LocalSocketController controller(channel);
+                QSignalSpy init(&controller, &ControllerImpl::initialized);
+                QSignalSpy disconnected(&controller, &ControllerImpl::disconnected);
+                QSignalSpy failure(&controller, &ControllerImpl::transportFailure);
+                controller.initialize(nullptr, nullptr);
+                initialized = (!init.isEmpty() || init.wait(5000))
+                    && init.first().at(0).toBool() && !init.first().at(1).toBool();
+                if (initialized) {
+                    QElapsedTimer timer; timer.start();
+                    controller.deactivate();
+                    elapsed = timer.elapsed();
+                }
+                disconnectCount = disconnected.count();
+                errors = failure.count();
+            }
+            worker->wait();
+            QVERIFY(initialized);
+            QVERIFY(served.load());
+            QCOMPARE(disconnectCount, 1);
+            QCOMPARE(errors, 0);
+            QVERIFY2(elapsed >= 200, "Controller acknowledged before daemon");
+            QVERIFY(elapsed < 5000);
+        }
+    }
+#endif
+""")
 
     # Brand the intended install directory. The internal product/settings
     # identifiers stay unchanged. Do not move an existing installation.
