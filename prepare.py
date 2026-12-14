@@ -31,10 +31,11 @@ def prepare(dest, report, m):
     applied = []
     for patch in m["patches"]:
         n = patch["pr"]
-        ref = f"refs/remotes/origin/pr-{n}"
-        git(dest, "fetch", "--no-tags", "origin", f"refs/pull/{n}/head:{ref}")
-        # Reject a changed PR head rather than silently applying new content.
-        verify(git(dest, "rev-parse", ref), patch["commits"][-1], f"PR {n} head")
+        ref = f"refs/remotes/origin/pinned-pr-{n}"
+        # Fetch only the exact reviewed revision. A changed upstream PR
+        # branch is not a dependency update. Missing objects fail closed.
+        git(dest, "fetch", "--no-tags", "origin", patch["commits"][-1] + ":" + ref)
+        verify(git(dest, "rev-parse", ref), patch["commits"][-1], f"PR {n} pinned commit")
         before = git(dest, "rev-parse", "HEAD")
         for sha in patch["commits"]:
             verify(git(dest, "rev-parse", sha + "^{commit}"), sha, "commit")

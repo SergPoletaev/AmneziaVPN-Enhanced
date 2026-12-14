@@ -8,3 +8,5 @@ Stage48 is a source-only correction: wait for real daemon disconnect, propagate 
 
 
 RC17 validation run uses full source integration, Windows compile and all existing noninstallation tests plus a three-cycle fake daemon acknowledgement test through an isolated local socket (no actual network mutation). It does not produce an installer; this avoids accidental release under the old package identity. The real installed daemon reconnection and default installation path gates remain outstanding. Benchmark 5 and browser challenge fixture run in this same validation job. No claim of successful tests before Actions reports them.
+
+Run 49340630636 stopped at the stage2 moving PR head check before compile. Fetch reviewed immutable commit 8b7ac179191fbc282664557bcf0b4fc89ea53b51 directly; use exact commit fetching for all manifest PRs as well. Parent/file scope and SHA checks retained. No dependency version upgraded or safety checks removed. GitHub API confirmed old commit still available; git fetch itself is verified by the new run.

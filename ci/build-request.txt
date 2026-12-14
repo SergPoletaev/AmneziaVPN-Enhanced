@@ -1,2 +1,2 @@
 mode=rc17-validation
-request=2026-12-14-rc17-acknowledgement-benchmark5-validation
+request=2026-12-14-rc17-immutable-upstream-revisions

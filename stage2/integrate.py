@@ -97,9 +97,13 @@ def adapt_monitor(root):
 def integrate(root, report):
     require(git(root, "status", "--porcelain") == "", "Stage 1 tree not clean")
     before = git(root, "rev-parse", "HEAD")
-    ref = "refs/remotes/origin/pr-3383"
-    git(root, "fetch", "--no-tags", "origin", "refs/pull/3383/head:" + ref)
-    require(git(root, "rev-parse", ref) == FEATURE, "PR 3383 head changed")
+    # Fetch the reviewed immutable commit, not the moving PR head.
+    # If GitHub no longer serves the object, fail closed; never substitute
+    # a newer revision without review. The parent and exact file scope
+    # checks below remain mandatory.
+    ref = "refs/remotes/origin/pinned-pr-3383"
+    git(root, "fetch", "--no-tags", "origin", FEATURE + ":" + ref)
+    require(git(root, "rev-parse", ref) == FEATURE, "Pinned PR 3383 commit mismatch")
     require(git(root, "rev-parse", FEATURE + "^") == PARENT, "Feature parent changed")
     require(set(git(root, "diff", "--name-only", PARENT, FEATURE).splitlines()) == EXPECTED,
             "Feature changed-file set mismatch")
