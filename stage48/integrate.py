@@ -34,7 +34,7 @@ def main(root):
   return stopped;""")
     rep(d, "  auto emit_failure_guard = qScopeGuard([this] { emit activationFailure(); });",
         """  auto emit_failure_guard = qScopeGuard([this] {
-#ifdef MZ_WINDOWS
+#ifdef Q_OS_WIN
     if (m_connections.isEmpty() && !deactivate(false))
       logger.error() << "VoPreN: incomplete activation cleanup";
 #endif
@@ -94,6 +94,8 @@ bool WindowsTunnelService::isRunning()""")
         "  return !m_routeMonitor || m_routeMonitor->deleteExclusionRoute(prefix);")
 
     # Windows local socket: wait for completion of the existing operation.
+    # Q_OS_WIN is available in both the production target and test_common.
+    # MZ_WINDOWS is a private compile definition of the application target.
     # Process Qt events with a bounded acknowledgement wait, never poll the Windows pipe synchronously.
     lc = "client/mozilla/localsocketcontroller.cpp"
     lh = "client/mozilla/localsocketcontroller.h"
@@ -108,7 +110,7 @@ bool WindowsTunnelService::isRunning()""")
         "  void disconnected();\n  void transportFailure();")
     rep(lh, "  uint32_t m_initializingRetry = 0;",
         """  uint32_t m_initializingRetry = 0;
-#ifdef MZ_WINDOWS
+#ifdef Q_OS_WIN
   bool m_stopAwaiting = false;
   bool m_stopAcknowledged = false;
   bool m_stopFailed = false;
@@ -116,7 +118,7 @@ bool WindowsTunnelService::isRunning()""")
     rep(lc, """  logger.error() << "Error occurred:" << error;
 
   if (m_daemonState == eInitializing)""",
-        """#ifdef MZ_WINDOWS
+        """#ifdef Q_OS_WIN
   if (m_stopAwaiting) {
     if (error != QLocalSocket::SocketTimeoutError) m_stopFailed = true;
     return;
@@ -128,7 +130,7 @@ bool WindowsTunnelService::isRunning()""")
     rep(lc, """    logger.debug() << "No disconnect, controller is not ready";
     emit disconnected();
     return;""", """    logger.debug() << "No disconnect, controller is not ready";
-#ifdef MZ_WINDOWS
+#ifdef Q_OS_WIN
     emit transportFailure();
 #else
     emit disconnected();
@@ -138,7 +140,7 @@ bool WindowsTunnelService::isRunning()""")
   write(json);
   emit disconnected();""",
         """  json.insert("type", "deactivate");
-#ifdef MZ_WINDOWS
+#ifdef Q_OS_WIN
   if (m_socket->state() != QLocalSocket::ConnectedState) {
     emit transportFailure();
     return;
@@ -180,14 +182,14 @@ bool WindowsTunnelService::isRunning()""")
     rep(lc, """  if (type == "disconnected") {
     disconnectInternal();""",
         """  if (type == "disconnected") {
-#ifdef MZ_WINDOWS
+#ifdef Q_OS_WIN
     if (m_stopAwaiting) { m_stopAcknowledged = true; return; }
 #endif
     disconnectInternal();""")
     rep(lc, """  if (type == "backendFailure") {
     if (!obj.contains("errorCode"))""",
         """  if (type == "backendFailure") {
-#ifdef MZ_WINDOWS
+#ifdef Q_OS_WIN
     if (m_stopAwaiting) { m_stopFailed = true; return; }
     emit transportFailure();
     return;

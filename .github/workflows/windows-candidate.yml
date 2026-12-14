@@ -296,6 +296,30 @@ jobs:
         run: |
           python stage16/verify_profile.py --github-env $env:GITHUB_ENV
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate PowerShell and isolated Chrome fixture
+        if: needs.audit.outputs.package == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in Get-ChildItem stage27 -Filter *.ps1){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors|Out-String)}
+          }
+          $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+          $listener.Start()
+          $port=([Net.IPEndPoint]$listener.LocalEndpoint).Port
+          $listener.Stop()
+          $fixture=(Resolve-Path stage27/fixture).Path
+          $server=Start-Process python -ArgumentList @('-m','http.server',$port,'--bind','127.0.0.1') -WorkingDirectory $fixture -PassThru
+          try {
+            $ready=$false
+            for($i=0;$i -lt 30;$i++){
+              try{$null=Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/" -TimeoutSec 1;$ready=$true;break}catch{Start-Sleep -Milliseconds 250}
+            }
+            if(!$ready){throw 'Fixture server unavailable'}
+            & ./stage27/Benchmark.ps1 -SelfTest -FixtureUrl "http://127.0.0.1:$port/"
+          }finally{if(!$server.HasExited){Stop-Process -Id $server.Id -Force};$server.Dispose()}
       - name: Configure Release and build dependencies
         id: configure
         working-directory: candidate
@@ -329,19 +353,34 @@ jobs:
           $test=(Resolve-Path deploy/build/client/Release/test_local_socket_controller.exe).Path
           $report=Join-Path $env:RUNNER_TEMP 'local-socket-test.txt'
           $xml=Join-Path $env:RUNNER_TEMP 'local-socket-test.xml'
-          Push-Location (Split-Path $test -Parent)
+          foreach($path in @($report,$xml)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}}
+          # A Windows GUI-subsystem executable can return control immediately
+          # when invoked with &. Wait on the actual process handle.
+          $p=Start-Process -FilePath $test -WorkingDirectory (Split-Path $test -Parent) -ArgumentList @('-o',"$report,txt",'-o',"$xml,xml") -PassThru
           try {
-            & $test -o "$report,txt" -o "$xml,xml"
-            $code=$LASTEXITCODE
-          } finally { Pop-Location }
-          if(Test-Path $report){Get-Content $report | Out-Host}
+            if(!$p.WaitForExit(240000)){
+              Stop-Process -Id $p.Id -Force
+              throw 'LocalSocketController test exceeded its bounded deadline'
+            }
+            $p.Refresh()
+            $code=$p.ExitCode
+          } finally {$p.Dispose()}
+          if(Test-Path -LiteralPath $report){Get-Content -LiteralPath $report | Out-Host}
           if($code -ne 0){throw "LocalSocketController exit code: $code"}
-          if(!(Test-Path $xml)){throw 'Missing Qt test evidence'}
-          [xml]$result=Get-Content $xml -Raw
-          $rows=@($result.TestCase.TestFunction | Where-Object name -eq 'stopAcknowledgement' | ForEach-Object {$_.Incident} | Where-Object type -eq 'pass')
+          if(!(Test-Path -LiteralPath $xml)){throw 'Missing Qt test evidence after process exit'}
+          [xml]$result=Get-Content -LiteralPath $xml -Raw
+          $rows=@($result.SelectNodes("//TestFunction[@name='stopAcknowledgement']/Incident[@type='pass']"))
+          if($rows.Count -ne 4){throw "Expected four explicit acknowledgement PASS records, got $($rows.Count)"}
           foreach($tag in @('cycle-1','cycle-2','cycle-3','daemon-rejects')){
-            if(@($rows|Where-Object DataTag -eq $tag).Count -ne 1){throw "Missing acknowledgement PASS: $tag"}
+            if(@($result.SelectNodes("//TestFunction[@name='stopAcknowledgement']/Incident[@type='pass']/DataTag[text()='$tag']")).Count -ne 1){throw "Missing acknowledgement PASS: $tag"}
           }
+          foreach($entry in @(@{name='siteRoutes';count=42},@{name='appExclusions';count=18})){
+            $name=$entry.name
+            $count=@($result.SelectNodes("//TestFunction[@name='$name']/Incident[@type='pass']")).Count
+            if($count -ne $entry.count){throw "Missing original regression rows: $name ($count)"}
+          }
+          if(@($result.SelectNodes('//Incident[@type="fail"] | //Message[@type="skip"] | //Incident[@type="skip"]')).Count){throw 'IPC test contains a failure or skip'}
+          Write-Host '64 explicit IPC regression rows PASS: four acknowledgements and 60 original routing cases.'
       - name: Compile client and service (no subscriber credentials)
         working-directory: candidate
         shell: pwsh
@@ -452,30 +491,6 @@ jobs:
           $env:VOPREN_REQUIRE_CRASH_RECOVERY = '1'
           python ../stage32/test-native-bindings.py $dll
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Validate PowerShell and isolated Chrome fixture
-        if: needs.audit.outputs.package == 'true'
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          foreach($file in Get-ChildItem stage27 -Filter *.ps1){
-            $tokens=$null;$errors=$null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
-            if($errors.Count){throw ($errors|Out-String)}
-          }
-          $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
-          $listener.Start()
-          $port=([Net.IPEndPoint]$listener.LocalEndpoint).Port
-          $listener.Stop()
-          $fixture=(Resolve-Path stage27/fixture).Path
-          $server=Start-Process python -ArgumentList @('-m','http.server',$port,'--bind','127.0.0.1') -WorkingDirectory $fixture -PassThru
-          try {
-            $ready=$false
-            for($i=0;$i -lt 30;$i++){
-              try{$null=Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/" -TimeoutSec 1;$ready=$true;break}catch{Start-Sleep -Milliseconds 250}
-            }
-            if(!$ready){throw 'Fixture server unavailable'}
-            & ./stage27/Benchmark.ps1 -SelfTest -FixtureUrl "http://127.0.0.1:$port/"
-          }finally{if(!$server.HasExited){Stop-Process -Id $server.Id -Force};$server.Dispose()}
       - name: Package unsigned Windows x64 test installer
         if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
         working-directory: candidate
@@ -556,7 +571,9 @@ jobs:
         run: |
           $paths = @(
             'candidate/deploy/build/CMakeFiles/CMakeConfigureLog.yaml',
-            'candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log'
+            'candidate/deploy/build/client/tests/Testing/Temporary/LastTest.log',
+            (Join-Path $env:RUNNER_TEMP 'local-socket-test.txt'),
+            (Join-Path $env:RUNNER_TEMP 'local-socket-test.xml')
           )
           foreach ($path in $paths) {
             if (Test-Path $path) {
