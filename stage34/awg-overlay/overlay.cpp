@@ -83,6 +83,7 @@ int main(int argc,char **argv) {
         o.direct={directAlias,direct,QStringList{direct}};
         o.tunnel={"AmneziaVPN","10.253.72.1",QStringList{"10.253.72.2"}};
         o.tunName="AmneziaDomains";o.mtu=1380;
+        o.fastDomainTrial= comparison && candidate;
         QString error;auto cfg=domainRouting::buildConfig(o,error);
         if(cfg.isEmpty()){out<<"Exact compiler rejected lab options"<<Qt::endl;return 5;}
         // Scope fixture only: no default route, system DNS, or public traffic.
@@ -105,7 +106,7 @@ int main(int argc,char **argv) {
             // Change only Xray's router lookup strategy for domain-only
             // rules. Do not change DNS binding, fallback or FakeDNS guard.
             auto routing=cfg.value("routing").toObject();
-            if(routing.value("domainStrategy").toString()!="IPOnDemand")return 10;
+            if(routing.value("domainStrategy").toString()!=(candidate?"AsIs":"IPOnDemand"))return 10;
             int domainRules=0,guards=0;
             for(const auto &entry:routing.value("rules").toArray()){
                 const auto rule=entry.toObject();
@@ -120,7 +121,7 @@ int main(int argc,char **argv) {
                 }
             }
             if(domainRules!=1||guards!=2)return 10;
-            if(candidate)routing.insert("domainStrategy","AsIs");
+            // The exact compiler, not the test, selected the strategy.
             cfg.insert("routing",routing);
             out<<"Trial "<<(candidate?"AsIs":"IPOnDemand")<<" "
                <<(forward?"vpn_only":"vpn_except")<<Qt::endl;

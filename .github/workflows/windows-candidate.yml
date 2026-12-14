@@ -67,7 +67,7 @@ jobs:
           echo "validation_only=$validation_only" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py stage45/integrate.py stage48/integrate.py diagnostics/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py stage45/integrate.py stage48/integrate.py stage50/integrate.py diagnostics/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify RC8 public production profile
         if: steps.mode.outputs.package == 'true'
@@ -119,6 +119,7 @@ jobs:
           python3 stage43/integrate.py candidate
           python3 stage45/integrate.py candidate
           python3 stage48/integrate.py candidate
+          python3 stage50/integrate.py candidate
           test ! -e candidate/client/core/utils/vlessDirectSnapshot.h
           node stage31/browser/test.mjs
           node --check stage31/browser/popup.mjs
@@ -213,6 +214,7 @@ jobs:
           python stage45/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python stage48/integrate.py candidate
+          python stage50/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path candidate/client/core/utils/vlessDirectSnapshot.h) { throw 'Stage28 must not be included in RC13' }
       - name: Print source integration report
@@ -258,7 +260,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && needs.audit.outputs.package == 'true'
         with:
-          name: ${{ needs.audit.outputs.validation_only == 'true' && 'RC17-native-diagnostic-test-evidence' || 'RC17-native-diagnostic-test-evidence' }}
+          name: ${{ needs.audit.outputs.validation_only == 'true' && 'RC18-native-diagnostic-test-evidence' || 'RC18-native-diagnostic-test-evidence' }}
           path: |
             diagnostics-build/*Test.txt
             diagnostics-build/*Test.xml
@@ -508,8 +510,8 @@ jobs:
           $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
           if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
           $ifw = $tools[0].Directory.Parent.FullName
-          $name = 'VoPreN_1.0.0-rc17_WINDOWS-X64_PILOT'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC17 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN"
+          $name = 'VoPreN_1.0.0-rc18_WINDOWS-X64_PILOT'
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC18 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -529,12 +531,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info.source_patch_sha256=(Get-FileHash -LiteralPath "$out/source-changes.patch" -Algorithm SHA256).Hash.ToLowerInvariant()
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
-          Copy-Item ../docs/rc17-pilot.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../docs/rc18-pilot.md "$out/READ-ME-FIRST.md"
           Copy-Item ../stage46/cdn-presets "$out/CDN-presets" -Recurse
           New-Item -ItemType Directory "$out/Routing-Benchmark" | Out-Null
           foreach($file in @('START-BENCHMARK.cmd','Benchmark.ps1','Benchmark-Core.ps1','README-RU.txt')){
             Copy-Item (Join-Path ../stage27 $file) "$out/Routing-Benchmark/"
           }
+          Copy-Item ../stage49/compare-benchmark.py "$out/Routing-Benchmark/"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
           Copy-Item ../stage31/browser "$out/browser-companion" -Recurse
           Copy-Item ../installer/diagnostics "$out/maintenance-observer" -Recurse
@@ -544,7 +547,7 @@ jobs:
         if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: VoPreN-1.0.0-rc17-Windows-x64-PILOT
+          name: VoPreN-1.0.0-rc18-Windows-x64-PILOT
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -627,7 +630,7 @@ jobs:
       - name: Parse installed runtime probes
         shell: pwsh
         run: |
-          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1','stage33/service-probe/run.ps1','stage48/migration.ps1','stage48/awg-daemon-reconnect.ps1')) {
+          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1','stage33/service-probe/run.ps1','stage50/migration.ps1','stage48/awg-daemon-reconnect.ps1')) {
             $tokens=$null
             $errors=$null
             $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
@@ -646,16 +649,16 @@ jobs:
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
             if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
           } finally {Pop-Location}
-      - name: Download exact RC17 artifact from this run
+      - name: Download exact RC18 artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: VoPreN-1.0.0-rc17-Windows-x64-PILOT
+          name: VoPreN-1.0.0-rc18-Windows-x64-PILOT
           path: candidate-package
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49179940737
-          name: VoPreN-1.0.0-rc16-Windows-x64-PILOT
+          run-id: 49365629893
+          name: VoPreN-1.0.0-rc17-Windows-x64-PILOT
           path: rollback-package
       - name: Extract exact compiler and validate source patch against package metadata
         shell: pwsh
@@ -697,19 +700,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build overlay-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-      - name: RC16 to RC17, installed AWG daemon reconnect, overlay and RC16 rollback
+      - name: RC17 to RC18, installed AWG reconnect, optional domain trial and RC17 rollback
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
         run: |
           $env:VOPREN_TEST_SERVICE_CRASH='0'
+          $env:VOPREN_FINAL_ROUTING_TRIAL='1'
           $env:VOPREN_TEST_FENCE_RECOVERY=(Resolve-Path fence-build/Release/vopren_fence_recovery.exe).Path
-          ./stage48/migration.ps1 -RollbackArtifactDir (Join-Path $PWD 'rollback-package') -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
+          ./stage50/migration.ps1 -RollbackArtifactDir (Join-Path $PWD 'rollback-package') -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC17-installer-migration-runtime-evidence
+          name: RC18-installer-migration-runtime-evidence
           path: |
             smoke-evidence/*.json
             smoke-evidence/*.txt

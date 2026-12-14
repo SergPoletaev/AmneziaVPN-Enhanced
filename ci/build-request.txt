@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-14-rc17-installed-daemon-reconnect-default-path-and-rc16-rollback
+request=2026-12-15-rc18-disconnect-and-final-opt-in-routing-trial
