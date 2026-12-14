@@ -69,10 +69,16 @@ int main(int argc,char **argv) {
     while(r&&!r->isReplicaValid()&&timer.elapsed()<10000)pump();
     if(!r||!r->isReplicaValid())return 4;
     qint64 expiredToken=0;
-    for(int cycle=0;cycle<3;++cycle) {
+    // Production and RC17's existing probe remain unchanged unless a
+    // separate, disposable CI performance trial explicitly opts in.
+    const bool finalTrial = qEnvironmentVariable("VOPREN_FINAL_ROUTING_TRIAL") == "1";
+    for(int cycle=0;cycle<(finalTrial?7:3);++cycle) {
+        const bool comparison = cycle >= 3;
+        const bool candidate = cycle >= 5;
+        const bool forward = cycle == 1 || (comparison && (cycle % 2 == 0));
         using namespace amnezia;
         domainRouting::Options o;
-        o.mode=cycle==1?RouteMode::VpnOnlyForwardSites:RouteMode::VpnAllExceptSites;
+        o.mode=forward?RouteMode::VpnOnlyForwardSites:RouteMode::VpnAllExceptSites;
         o.rules=QStringList{"*.direct.test"};
         o.direct={directAlias,direct,QStringList{direct}};
         o.tunnel={"AmneziaVPN","10.253.72.1",QStringList{"10.253.72.2"}};
@@ -95,6 +101,30 @@ int main(int argc,char **argv) {
             server.insert("port",tag=="direct-dns"?dnsPort:15353);servers.replace(i,server);
         }
         dns.insert("servers",servers);cfg.insert("dns",dns);
+        if(comparison) {
+            // Change only Xray's router lookup strategy for domain-only
+            // rules. Do not change DNS binding, fallback or FakeDNS guard.
+            auto routing=cfg.value("routing").toObject();
+            if(routing.value("domainStrategy").toString()!="IPOnDemand")return 10;
+            int domainRules=0,guards=0;
+            for(const auto &entry:routing.value("rules").toArray()){
+                const auto rule=entry.toObject();
+                if(rule.contains("domain"))++domainRules;
+                if(rule.contains("ip")){
+                    const auto ips=rule.value("ip").toArray();
+                    if(rule.value("outboundTag").toString()!="blocked" ||
+                       (ips!=QJsonArray{"::/0"} && ips!=QJsonArray{"198.18.0.0/15"})) {
+                        out<<"Comparison refuses any user IP routing rules"<<Qt::endl;return 10;
+                    }
+                    ++guards;
+                }
+            }
+            if(domainRules!=1||guards!=2)return 10;
+            if(candidate)routing.insert("domainStrategy","AsIs");
+            cfg.insert("routing",routing);
+            out<<"Trial "<<(candidate?"AsIs":"IPOnDemand")<<" "
+               <<(forward?"vpn_only":"vpn_except")<<Qt::endl;
+        }
         auto current=r->xrayCurrentToken();
         if(!waitReply(current,3000)||current.returnValue()!=0)return 6;
         out<<"Overlay cycle "<<cycle+1<<" start"<<Qt::endl;
@@ -113,13 +143,16 @@ int main(int argc,char **argv) {
             out<<"Replacement token protected from stale owner="<<passed<<Qt::endl;
         }
         QElapsedTimer lastHeartbeat;
-        for(const QString &name:{QString("a.direct.test"),QString("b.vpn.test")}){
-            if(!passed)break;
-            auto keep=r->xrayKeepAliveOwned(token);
-            if(!waitReply(keep,3000)||!keep.returnValue()){passed=false;break;}
-            lastHeartbeat.start();
-            const bool useTunnel=(name=="a.direct.test")==(cycle==1);
-            if(!runCase(python,worker,name,useTunnel?"tunnel":"direct",direct,out)){passed=false;break;}
+        for(int sample=0;sample<(comparison?3:1)&&passed;++sample){
+            for(const QString &name:{QString("a.direct.test"),QString("b.vpn.test")}){
+                if(!passed)break;
+                auto keep=r->xrayKeepAliveOwned(token);
+                if(!waitReply(keep,3000)||!keep.returnValue()){passed=false;break;}
+                lastHeartbeat.start();
+                const bool useTunnel=(name=="a.direct.test")==forward;
+                if(comparison)out<<"Trial sample "<<sample+1<<Qt::endl;
+                if(!runCase(python,worker,name,useTunnel?"tunnel":"direct",direct,out)){passed=false;break;}
+            }
         }
         if(cycle==1&&passed) {
             // Simulate a stalled GUI by ceasing heartbeats. Read-only token
@@ -154,5 +187,6 @@ int main(int argc,char **argv) {
         if(!passed||!stopped||!clean||!waitOverlayAbsent(10000))return 8;
     }
     out<<"Exact RC13 AWG/Xray native dual-path, owner expiry and replacement payloads PASS"<<Qt::endl;
+    if(finalTrial)out<<"Final domain-only router A/B: 24 correct marker payloads in both modes; not public performance evidence"<<Qt::endl;
     return 0;
 }

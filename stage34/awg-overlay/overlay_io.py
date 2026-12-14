@@ -10,6 +10,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 
 DNS = runpy.run_path(str(Path(__file__).resolve().parents[2] / "stage33/service-probe/dns_probe.py"))
 NAMES = {"a.direct.test", "b.vpn.test"}
@@ -80,11 +81,16 @@ def serve(ip, ready):
 def check(name, expected, direct):
     if name not in NAMES or expected not in ("direct", "tunnel"):
         raise ValueError("unexpected fixture case")
+    start = time.perf_counter()
     udp = DNS["exchange"](name, False, ("169.254.254.2", 53))
+    udp_ms = (time.perf_counter()-start)*1000
+    start = time.perf_counter()
     tcp = DNS["exchange"](name, True, ("169.254.254.2", 53))
+    tcp_ms = (time.perf_counter()-start)*1000
     if udp != tcp:
         raise AssertionError("synthetic TCP/UDP answers disagree")
     other = next(n for n in NAMES if n != name)
+    start = time.perf_counter()
     conn = http.client.HTTPConnection(udp, 18080, timeout=4)
     try:
         # Deliberately conflicting HTTP Host must not override FakeDNS identity.
@@ -96,7 +102,9 @@ def check(name, expected, direct):
             raise AssertionError("wrong outbound or source: "+body)
     finally:
         conn.close()
-    print(json.dumps({"name": name, "path": expected, "mapping": udp, "marker": body}), flush=True)
+    print(json.dumps({"name": name, "path": expected, "mapping": udp, "marker": body,
+                      "dns_udp_ms": round(udp_ms, 2), "dns_tcp_ms": round(tcp_ms, 2),
+                      "payload_ms": round((time.perf_counter()-start)*1000, 2)}), flush=True)
 
 
 def self_test():
