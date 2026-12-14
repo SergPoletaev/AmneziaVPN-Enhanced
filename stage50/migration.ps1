@@ -35,12 +35,55 @@ function Invoke-Installer([string]$exe,[string]$arguments,[string]$label){
     try{
         if(!$p.WaitForExit(240000)){& taskkill.exe /PID $p.Id /T /F|Out-Host;throw "$label timed out"}
         $p.Refresh()
-        if($p.ExitCode -ne 0){throw "$label exited $($p.ExitCode)"}
+        if($p.ExitCode -ne 0){
+            foreach($file in @("$label.stdout.txt","$label.stderr.txt")){
+                Get-Content -LiteralPath (Join-Path $evidence $file) -Tail 30 | Out-Host
+            }
+            throw "$label exited $($p.ExitCode)"
+        }
     }finally{$p.Dispose()}
 }
-function Assert-Clean {
-    $x86=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-    if((Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'AmneziaVPN')) -or (Test-Path -LiteralPath $target) -or ($x86 -and (Test-Path -LiteralPath (Join-Path $x86 'AmneziaVPN'))) -or (Get-Service -Name $service,$tunnel -ErrorAction SilentlyContinue) -or (Get-Process -Name 'AmneziaVPN','AmneziaVPN-service' -ErrorAction SilentlyContinue)){throw 'Not a clean install state; no forced cleanup'}
+# Match every directory checked by the immutable RC17 installer.
+# Observe only; do not delete or rename files or disable the preflight.
+$systemRoot=$env:SystemDrive+'\'
+$protected=@($target)
+foreach($base in @($env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)'),(Join-Path $systemRoot 'Program Files'),(Join-Path $systemRoot 'Program Files (x86)'))){
+    if($base){foreach($app in @('AmneziaVPN','VoPreN','AmneziaWG')){$protected+=Join-Path $base $app}}
+}
+$protected=@($protected|Sort-Object -Unique)
+function Get-CleanSnapshot {
+    $paths=@(foreach($path in $protected){
+        if(Test-Path -LiteralPath $path -ErrorAction Stop){
+            $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            [ordered]@{path=$path;directory=[bool]$item.PSIsContainer;reparse=[bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint);
+                entries=@(if($item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+                    Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop | Select-Object -First 30 Name,PSIsContainer
+                })}
+        }
+    })
+    $services=@(Get-Service -Name $service,$tunnel -ErrorAction SilentlyContinue | Select-Object Name,Status)
+    $processes=@(Get-Process -Name 'AmneziaVPN','AmneziaVPN-service','maintenancetool' -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessName -ne 'maintenancetool' -or ($_.Path -and $_.Path.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase))
+    } | Select-Object Id,ProcessName)
+    [ordered]@{utc=[DateTime]::UtcNow.ToString('o');paths=$paths;services=$services;processes=$processes;clean=(!$paths.Count -and !$services.Count -and !$processes.Count)}
+}
+function Save-CleanSnapshot([string]$label){
+    $s=Get-CleanSnapshot
+    $s|ConvertTo-Json -Depth 6 -Compress|Add-Content -LiteralPath (Join-Path $evidence "clean-state-$label.jsonl") -Encoding utf8
+    return $s
+}
+function Assert-Clean([string]$label='check') {
+    # IFW maintenance exits before every asynchronous child/handle is
+    # necessarily settled. Require a continuous observed clean interval.
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $stable=0
+    do {
+        $s=Save-CleanSnapshot $label
+        if($s.clean){$stable++}else{$stable=0}
+        if($stable -ge 5){return}
+        Start-Sleep -Milliseconds 500
+    }while($timer.ElapsedMilliseconds -lt 45000)
+    throw "Not a stable clean install state ($label); no forced cleanup; inspect clean-state-$label.jsonl"
 }
 function Assert-RC17Service {
     $s=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
@@ -67,8 +110,21 @@ function Test-Marker {
     (Get-ItemProperty -LiteralPath $reg -Name $marker -ErrorAction SilentlyContinue).$marker -ceq $token
 }
 function Install-RC17([string]$label){
-    Assert-Clean
-    Invoke-Installer $original ('--root "'+$target+'" --accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install') $label
+    Assert-Clean "$label-before"
+    try {
+        # Exercise the actual default target, as used by RC17 and RC18's
+        # clean installation gate. Never bypass the embedded guard.
+        Invoke-Installer $original '--accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install' $label
+    } catch {
+        $null=Save-CleanSnapshot "$label-failed"
+        $stderr=Join-Path $evidence "$label.stderr.txt"
+        if($label -ne 'rc17-rollback' -or !(Test-Path -LiteralPath $stderr) -or (Get-Content -LiteralPath $stderr -Raw) -notmatch 'ENHANCED_PREFLIGHT_BLOCKED: existing installation'){throw}
+        # One bounded retry only after the guard's refusal and a newly
+        # observed stable clean state. Keep first refusal evidence intact.
+        Assert-Clean "$label-retry-before"
+        Invoke-Installer $original '--accept-licenses --default-answer --auto-answer enhanced.vm=Ok --confirm-command install' "$label-retry"
+        $report.rollback_retry_used=$true
+    }
     foreach($file in @($client,$maint,(Join-Path $target 'AmneziaVPN-service.exe'))){if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw 'RC17 install missing binary'}}
     # RC17 is unsigned. The exact archived installer hash and provenance are verified before installation.
     $product=[Diagnostics.FileVersionInfo]::GetVersionInfo($client).ProductName
@@ -111,6 +167,7 @@ try{
     if(!$report.marker_after_original_removal){throw 'Synthetic registry setting lost during RC17 removal'}
     & (Join-Path $PSScriptRoot '../stage7/installer-smoke.ps1') -ArtifactDir $artifact -EvidenceDir (Join-Path $evidence 'enhanced-smoke') -ExpectedRun $ExpectedRun -ExpectedCommit $ExpectedCommit -ExpectedArtifact $ExpectedArtifact -CandidateVersion rc18 -Extended -LiveRoutes -MigrationMarkerToken $token -NativeServiceProbe $NativeServiceProbe -AwgPeerProbe $AwgPeerProbe -AwgOverlayProbe $AwgOverlayProbe
     $report.enhanced_lifecycle_passed=$true
+    Assert-Clean 'after-rc18-purge'
     $report.marker_after_enhanced=Test-Marker
     Save-Evidence
     if(!$report.marker_after_enhanced){throw 'Synthetic registry setting lost during Enhanced lifecycle'}
