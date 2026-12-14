@@ -63,22 +63,45 @@ function Stop-Page {
     if($script:Socket){$script:Socket.Dispose();$script:Socket=$null}
 }
 function Stop-BenchmarkChrome {
+    param([switch]$Strict)
     Stop-Page
+    $cleanupFailure=$null
     if($script:Browser){
         try{
             $script:Browser.Refresh()
             if(!$script:Browser.HasExited){
                 # Terminate only the isolated process we launched, never other Chrome instances.
-                & taskkill.exe /PID $script:Browser.Id /T /F 2>$null|Out-Null
-                [void]$script:Browser.WaitForExit(5000)
+                # Use a process handle, not a native invocation that modifies LASTEXITCODE.
+                $killer=Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/PID',"$($script:Browser.Id)",'/T','/F') -WindowStyle Hidden -PassThru
+                try{
+                    if(!$killer.WaitForExit(10000)){
+                        $killer.Kill()
+                        [void]$killer.WaitForExit(3000)
+                        throw 'Isolated Chrome shutdown command timed out'
+                    }
+                    # taskkill can report a nonzero status if Chrome exited
+                    # concurrently. Judge the postcondition, not that status.
+                    if(!$script:Browser.WaitForExit(5000)){throw 'Isolated Chrome still running'}
+                }finally{$killer.Dispose()}
             }
-        }catch{}
-        $script:Browser.Dispose();$script:Browser=$null
+        }catch{$cleanupFailure=$_.Exception.Message}
+        finally{$script:Browser.Dispose();$script:Browser=$null}
     }
     if($script:Profile -and (Split-Path $script:Profile -Leaf) -match '^VoPreN-Benchmark-[0-9a-f]{32}$'){
-        try{Remove-Item -LiteralPath $script:Profile -Recurse -Force -ErrorAction Stop}catch{}
+        # Chromium subprocesses may release profile files just after exit.
+        for($attempt=0;$attempt -lt 20;$attempt++){
+            if(!(Test-Path -LiteralPath $script:Profile)){break}
+            try{Remove-Item -LiteralPath $script:Profile -Recurse -Force -ErrorAction Stop}catch{}
+            if(!(Test-Path -LiteralPath $script:Profile)){break}
+            Start-Sleep -Milliseconds 200
+        }
+        if(Test-Path -LiteralPath $script:Profile){$cleanupFailure='Isolated Chrome profile not removed'}
     }
     $script:Profile=$null;$script:Port=0
+    if($cleanupFailure){
+        if($Strict){throw $cleanupFailure}
+        Write-Warning $cleanupFailure
+    }
 }
 function Get-RouteHint([string]$ip){
     if(!$ip){return 'unknown'}

@@ -27,9 +27,10 @@ if($SelfTest){
         if(@($r.resources|Where-Object {$_.timings.duration_ms.samples -gt 0 -and $_.encoded_bytes -gt 0}).Count -lt 1){throw 'No completed per-resource timings'}
         $challenge=Test-Page ([Uri]::new($uri,'verification.html').AbsoluteUri)
         if($challenge.classification -ne 'verification_page' -or $challenge.eligible_for_page_comparison){throw 'Actual verification fixture not classified'}
-        Write-Host 'Chrome CDP ordinary and verification pages, resource timings and comparison guards passed.'
-    }finally{Stop-BenchmarkChrome}
-    return
+    }finally{Stop-BenchmarkChrome -Strict}
+    Write-Host 'Chrome CDP ordinary and verification pages, resource timings, comparison guards and isolated profile cleanup passed.'
+    # Explicit success only after every assertion and strict cleanup.
+    exit 0
 }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing

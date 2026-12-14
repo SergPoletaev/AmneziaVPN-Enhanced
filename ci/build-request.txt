@@ -1,2 +1,2 @@
 mode=rc17-validation
-request=2026-12-14-rc17-correct-platform-guards-and-process-wait
+request=2026-12-14-rc17-benchmark-explicit-process-status-and-cleanup

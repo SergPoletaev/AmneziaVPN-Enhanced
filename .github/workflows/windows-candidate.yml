@@ -318,8 +318,17 @@ jobs:
               try{$null=Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/" -TimeoutSec 1;$ready=$true;break}catch{Start-Sleep -Milliseconds 250}
             }
             if(!$ready){throw 'Fixture server unavailable'}
-            & ./stage27/Benchmark.ps1 -SelfTest -FixtureUrl "http://127.0.0.1:$port/"
-          }finally{if(!$server.HasExited){Stop-Process -Id $server.Id -Force};$server.Dispose()}
+            # Run in a child PowerShell: no stale native status from the test
+            # can leak into the GitHub step. Preserve real failures.
+            & "$PSHOME/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./stage27/Benchmark.ps1 -SelfTest -FixtureUrl "http://127.0.0.1:$port/"
+            $testExit=$LASTEXITCODE
+            if($testExit -ne 0){throw "Benchmark self-test exit: $testExit"}
+          }finally{
+            if(!$server.HasExited){Stop-Process -Id $server.Id -Force;[void]$server.WaitForExit(5000)}
+            $server.Dispose()
+          }
+          Write-Host 'Benchmark fixture and cleanup verified.'
+          exit 0
       - name: Configure Release and build dependencies
         id: configure
         working-directory: candidate
