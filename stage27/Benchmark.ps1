@@ -6,6 +6,10 @@ if($SelfTest){
     $sample=Summarize-Timing @([pscustomobject]@{duration_ms=10},[pscustomobject]@{duration_ms=30},[pscustomobject]@{duration_ms=$null}) 'duration_ms'
     if($sample.samples -ne 2 -or $sample.median_ms -ne 20 -or $sample.max_ms -ne 30){throw 'Timing summary invalid'}
     if($null -ne (Get-TimingField @{dnsStart=-1;dnsEnd=-1} 'dnsStart' 'dnsEnd')){throw 'Unavailable DNS reported as zero'}
+    if((Get-PageClassification @{challenge_visible=$true;ready='complete'} @() $null) -ne 'verification_page'){throw 'Challenge classification failed'}
+    if((Get-PageClassification @{ready='complete'} @(@{status=403;main_document=$true}) $null) -ne 'access_restricted'){throw 'Access classification failed'}
+    if((Get-PageClassification @{ready='complete'} @(@{status=404;main_document=$false}) $null) -ne 'loaded_no_challenge_detected'){throw 'Resource error treated as main document error'}
+    if((Get-PageClassification $null @() 'load_timeout') -ne 'incomplete_or_network_error'){throw 'Timeout classification failed'}
     $uri=[Uri]$FixtureUrl
     if($uri.Scheme -ne 'http' -or $uri.Host -ne '127.0.0.1'){throw 'Local fixture only'}
     try{
@@ -13,6 +17,7 @@ if($SelfTest){
         $r=Test-Page $FixtureUrl
         $r|ConvertTo-Json -Depth 8|Out-Host
         if($r -is [array] -or @($r.resources).Count -lt 3 -or (@($r.resources|ForEach-Object {$_.count}|Measure-Object -Sum)[0].Sum -ne $r.counts.total) -or @($r.documents|Where-Object {$_.status -eq 200}).Count -lt 1){throw 'Resource grouping or document status invalid'}
+        if($r.classification -ne 'loaded_no_challenge_detected' -or !$r.eligible_for_page_comparison){throw 'Ordinary fixture misclassified'}
         if(!$r.load_event -or $r.issue -or $r.counts.ok -lt 2 -or $r.counts.http_errors -lt 1 -or $r.metrics.images_ok -lt 1){throw 'Chrome fixture result not complete'}
         if((Get-EgressComparison 'a' 'a' 'b') -ne 'direct_reference' -or (Get-EgressComparison 'b' 'a' 'b') -ne 'vpn_reference' -or (Get-EgressComparison 'a' 'a' 'a') -ne 'references_not_distinct'){throw 'Reference comparison error'}
         if($r.transfer.measured_requests -lt 1 -or $r.transfer.encoded_bytes -le 0 -or @($r.transfer.http_protocols|Where-Object {$_.protocol -eq 'http/1.0' -or $_.protocol -eq 'http/1.1'}).Count -lt 1){throw 'Transfer/protocol metrics invalid'}
@@ -20,7 +25,9 @@ if($SelfTest){
         $identity=Get-ClientIdentity
         if(!$identity.ContainsKey('version') -or !$identity.ContainsKey('client_sha256')){throw 'Identity schema invalid'}
         if(@($r.resources|Where-Object {$_.timings.duration_ms.samples -gt 0 -and $_.encoded_bytes -gt 0}).Count -lt 1){throw 'No completed per-resource timings'}
-        Write-Host 'Chrome CDP counts, images, transfer, per-host timings and comparison guards passed.'
+        $challenge=Test-Page ([Uri]::new($uri,'verification.html').AbsoluteUri)
+        if($challenge.classification -ne 'verification_page' -or $challenge.eligible_for_page_comparison){throw 'Actual verification fixture not classified'}
+        Write-Host 'Chrome CDP ordinary and verification pages, resource timings and comparison guards passed.'
     }finally{Stop-BenchmarkChrome}
     return
 }
@@ -28,7 +35,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=[Windows.Forms.Form]::new()
-$form.Text='VoPreN Routing Benchmark 4 — RC11 / RC15 / RC16'
+$form.Text='VoPreN Routing Benchmark 5 — RC15 / RC16 / RC17'
 $form.ClientSize=[Drawing.Size]::new(760,750)
 $form.StartPosition='CenterScreen'
 $form.Font=[Drawing.Font]::new('Segoe UI',10)
@@ -43,10 +50,10 @@ $mode=Combo @('1. VPN выключен','2. Всё через VPN','3. Разд�
 $protocol=Combo @('VLESS','AmneziaWG','WireGuard') 446 116 298
 [void](Label 'Выбранные публичные сайты (без входа в аккаунт)' 16 159 700 24)
 $sites=[Windows.Forms.CheckedListBox]::new();$sites.CheckOnClick=$true;$sites.SetBounds(16,186,728,185);$form.Controls.Add($sites)
-$urls=@('https://ya.ru/','https://www.ozon.ru/','https://www.avito.ru/','https://www.gosuslugi.ru/','https://www.sberbank.ru/','https://vk.com/','https://www.wildberries.ru/','https://mail.ru/','https://rutube.ru/','https://github.com/','https://www.youtube.com/','https://chatgpt.com/')
+$urls=@('https://ya.ru/','https://www.ozon.ru/','https://www.avito.ru/','https://www.gosuslugi.ru/','https://www.sberbank.ru/','https://vk.com/','https://vk.ru/','https://www.wildberries.ru/','https://mail.ru/','https://rutube.ru/','https://github.com/','https://www.youtube.com/','https://chatgpt.com/')
 foreach($url in $urls){[void]$sites.Items.Add($url,$true)}
 [void](Label 'Версия VoPreN (укажите вручную)' 16 380 330 24)
-$version=Combo @('RC16','RC15','RC14','RC11','Другая / оригинальная') 16 406 410
+$version=Combo @('RC17','RC16','RC15','RC14','RC11','Другая / оригинальная') 16 406 410
 [void](Label 'Повторов на сайт' 446 380 298 24)
 $repeat=Combo @('1','2','3') 446 406 298
 [void](Label 'Маршрутизация (отметка оператора)' 16 443 728 24)
@@ -108,7 +115,7 @@ $run.Add_Click({
             if($index -eq 1){$ref.vpn=$ip}
             $egress[$hostName]=if($focused -and $index -ne 0){if($ip){'no_reference'}else{'unavailable'}}elseif($index -eq 0){if($ip){'reference_recorded'}else{'unavailable'}}else{Get-EgressComparison $ip $ref.direct $ref.vpn}
         }
-        Write-Result ([ordered]@{schema=2;benchmark_version=4;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;client=$identity;repeats=$repeats;sites=@($chosen|ForEach-Object {Get-PublicHost $_});kind='phase';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;egress=$egress;reference_check='same endpoints compared in memory; changed exit not proof of selected VPN server'})
+        Write-Result ([ordered]@{schema=2;benchmark_version=5;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;client=$identity;repeats=$repeats;sites=@($chosen|ForEach-Object {Get-PublicHost $_});kind='phase';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;egress=$egress;reference_check='same endpoints compared in memory; changed exit not proof of selected VPN server'})
         Start-BenchmarkChrome
         $i=0
         for($sample=1;$sample -le $repeats;$sample++){
@@ -116,10 +123,10 @@ $run.Add_Click({
                 $i++;$status.Text="Проверка $i из $($chosen.Count*$repeats): $(Get-PublicHost $url)"
                 [Windows.Forms.Application]::DoEvents()
                 $result=Test-Page $url
-                Write-Result ([ordered]@{schema=2;benchmark_version=4;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;sample=$sample;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
+                Write-Result ([ordered]@{schema=2;benchmark_version=5;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;client_label=$label;sample=$sample;kind='page';utc=[DateTime]::UtcNow.ToString('o');protocol=$proto;phase=$phase;result=$result})
             }
         }
-        Write-Result ([ordered]@{schema=2;benchmark_version=4;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;kind='phase_complete';client_label=$label;protocol=$proto;phase=$phase;page_count=$i;utc=[DateTime]::UtcNow.ToString('o')})
+        Write-Result ([ordered]@{schema=2;benchmark_version=5;focused=$focused;policy_label=$policyLabel;suite_id=$script:suiteId;phase_run_id=$script:runIdentity;kind='phase_complete';client_label=$label;protocol=$proto;phase=$phase;page_count=$i;utc=[DateTime]::UtcNow.ToString('o')})
         $script:done[$phase]=$true
         $status.Text="Режим завершён: $phase. Отчёт сохранён. Не закрывайте окно между режимами; выберите следующий."
     }catch{$status.Text='Ошибка запуска или записи отчёта. Проверьте наличие Chrome и доступ к папке.'}

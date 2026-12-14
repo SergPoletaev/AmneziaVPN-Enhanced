@@ -135,10 +135,11 @@ function Track-Event($m) {
                 $old=$script:Requests[$key];$old.status=[int]$p.redirectResponse.status
                 $old.remote_ip=[string]$p.redirectResponse.remoteIPAddress
                 $old.finished=$true
+                $old.is_redirect=$true
                 $old.duration_ms=Get-TimingDelta $old.start_timestamp $p.timestamp
                 $script:Requests[$key+'-redirect-'+$script:Requests.Count]=$old
             }
-            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null;http_protocol='unknown';encoded_bytes=$null;start_timestamp=$p.timestamp;duration_ms=$null;dns_ms=$null;connect_ms=$null;tls_ms=$null;response_wait_ms=$null;download_ms=$null;response_timestamp=$null}
+            $script:Requests[$key]=[ordered]@{host=$hostName;kind=[string]$p.type;frame_id=[string]$p.frameId;is_redirect=$false;status=0;finished=$false;failed=$false;canceled=$false;route='unknown';remote_ip='';ttfb_ms=$null;http_protocol='unknown';encoded_bytes=$null;start_timestamp=$p.timestamp;duration_ms=$null;dns_ms=$null;connect_ms=$null;tls_ms=$null;response_wait_ms=$null;download_ms=$null;response_timestamp=$null}
         }
         'Network.responseReceived' {
             $key=[string]$p.requestId
@@ -212,8 +213,22 @@ function Send-Cdp([string]$method,$parameters=@{},[int]$timeout=20){
     }while($watch.Elapsed.TotalSeconds -lt $timeout)
     throw ('CDP command timeout: '+$method)
 }
+# Observational classification only. Never solve or bypass verification.
+function Get-PageClassification($metrics,$documents,[string]$issue){
+    if($metrics -and $metrics.challenge_visible -eq $true){return 'verification_page'}
+    $main=@($documents|Where-Object {$_.main_document -eq $true -and $_.is_redirect -ne $true})
+    if($main.Count -eq 1){
+        $code=[int]$main[0].status
+        if($code -in @(401,403,429)){return 'access_restricted'}
+        if($code -ge 400){return 'http_error'}
+    }
+    if($issue){return 'incomplete_or_network_error'}
+    if($metrics -and $metrics.ready -eq 'complete'){return 'loaded_no_challenge_detected'}
+    return 'indeterminate'
+}
 function Test-Page([string]$Url){
     $script:Requests=@{};$script:Navigation=$null
+    $script:MainFrameId=''
     $script:RouteCache=@{}
     $page=$null;$result=$null
     $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -230,15 +245,16 @@ function Test-Page([string]$Url){
         $null=Send-Cdp 'Network.setCacheDisabled' @{cacheDisabled=$true}
         $watch.Restart()
         $nav=Send-Cdp 'Page.navigate' @{url=$Url} 25
+        $script:MainFrameId=[string]$nav.frameId
         if($nav.errorText){$issue='navigation_error'}
         while(!$script:Navigation -and !$issue -and $watch.Elapsed.TotalSeconds -lt 35){
             $null=Receive-Cdp ([Math]::Max(1,[int][Math]::Ceiling(35-$watch.Elapsed.TotalSeconds)))
         }
         if(!$script:Navigation -and !$issue){$issue='load_timeout'}
-        if($script:Navigation){
-            # Allow a fixed post-load window, then drain pending events while evaluating.
-            Start-Sleep -Seconds 3
-            $expr='(()=>{const n=performance.getEntriesByType("navigation")[0];return {load_ms:n?n.loadEventEnd:0,ttfb_ms:n?n.responseStart:0,dom_ms:n?n.domContentLoadedEventEnd:0,images:document.images.length,images_ok:Array.from(document.images).filter(i=>i.complete&&i.naturalWidth>0).length,ready:document.readyState}})()'
+        if($script:Navigation -or $issue -eq 'load_timeout'){
+            if($script:Navigation){Start-Sleep -Seconds 3}
+            # Only a boolean leaves the browser, not page content.
+            $expr='(()=>{const n=performance.getEntriesByType("navigation")[0];const t=(document.title+"\n"+(document.body?document.body.innerText.slice(0,5000):"")).toLowerCase();const challenge=/проверка (на робота|на бота|браузера)|подтвердите,? что вы не робот|проверяем,? что вы человек|verify (that )?you are (a )?human|checking your browser|confirm you are not a robot/.test(t);return {load_ms:n&&n.loadEventEnd>0?n.loadEventEnd:null,ttfb_ms:n&&n.responseStart>0?n.responseStart:null,dom_ms:n&&n.domContentLoadedEventEnd>0?n.domContentLoadedEventEnd:null,images:document.images.length,images_ok:Array.from(document.images).filter(i=>i.complete&&i.naturalWidth>0).length,ready:document.readyState,challenge_visible:challenge}})()'
             $ev=Send-Cdp 'Runtime.evaluate' @{expression=$expr;returnByValue=$true} 10
             $metrics=$ev.result.value
         }
@@ -274,11 +290,12 @@ function Test-Page([string]$Url){
         $groupBytes=if($completed.Count){[double](($completed|Measure-Object encoded_bytes -Sum).Sum)}else{$null}
         [ordered]@{host=$g[0].host;kind=$g[0].kind;route_hint=$g[0].route;count=$g.Count;timings=$timings;encoded_bytes=$groupBytes;ok=@($g|Where-Object {$_.finished -and !$_.failed -and !$_.canceled -and $_.status -ge 200 -and $_.status -lt 400}).Count;pending=@($g|Where-Object {!$_.finished}).Count;statuses=@($g|Group-Object status|ForEach-Object {[ordered]@{code=[int]$_.Name;count=$_.Count}});http_errors=@($g|Where-Object {$_.status -ge 400}).Count;network_errors=@($g|Where-Object {$_.failed}).Count;errors=@($g|ForEach-Object {$_.error}|Where-Object {$_}|Select-Object -Unique)}
     })
-    $documents=@($rows|Where-Object {$_.kind -eq 'Document'}|ForEach-Object {[ordered]@{host=$_.host;status=$_.status;route_hint=$_.route;finished=$_.finished;error=$_.error}})
+    $documents=@($rows|Where-Object {$_.kind -eq 'Document'}|ForEach-Object {[ordered]@{host=$_.host;status=$_.status;main_document=([bool]$script:MainFrameId -and $_.frame_id -eq $script:MainFrameId);is_redirect=$_.is_redirect;route_hint=$_.route;finished=$_.finished;error=$_.error}})
     $transfers=@($rows|Where-Object {$null -ne $_.encoded_bytes})
     $bytes=if($transfers.Count){[double](($transfers|Measure-Object -Property encoded_bytes -Sum).Sum)}else{$null}
     $http=@($rows|Group-Object http_protocol|ForEach-Object {@{protocol=$_.Name;count=$_.Count}})
-    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources;transfer=@{encoded_bytes=$bytes;measured_requests=$transfers.Count;http_protocols=$http}}
+    $classification=Get-PageClassification $metrics $documents $issue
+    return [ordered]@{site=(Get-PublicHost $Url);documents=$documents;classification=$classification;eligible_for_page_comparison=($classification -eq 'loaded_no_challenge_detected');issue=$issue;load_event=[bool]$script:Navigation;wall_ms=$elapsed;metrics=$metrics;counts=$counts;resources=$resources;transfer=@{encoded_bytes=$bytes;measured_requests=$transfers.Count;http_protocols=$http}}
 }
 function Get-Egress([string]$url){
     try{
