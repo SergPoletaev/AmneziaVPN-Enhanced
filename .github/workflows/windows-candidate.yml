@@ -62,7 +62,7 @@ jobs:
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
-          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py stage45/integrate.py diagnostics/integrate.py
+          python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py stage45/integrate.py stage48/integrate.py diagnostics/integrate.py
           python3 -m json.tool manifest.json > /dev/null
       - name: Verify RC8 public production profile
         if: steps.mode.outputs.package == 'true'
@@ -113,6 +113,7 @@ jobs:
           python3 stage33/integrate.py candidate
           python3 stage43/integrate.py candidate
           python3 stage45/integrate.py candidate
+          python3 stage48/integrate.py candidate
           test ! -e candidate/client/core/utils/vlessDirectSnapshot.h
           node stage31/browser/test.mjs
           node --check stage31/browser/popup.mjs
@@ -205,6 +206,8 @@ jobs:
           python stage43/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python stage45/integrate.py candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python stage48/integrate.py candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path candidate/client/core/utils/vlessDirectSnapshot.h) { throw 'Stage28 must not be included in RC13' }
       - name: Print source integration report
