@@ -533,7 +533,7 @@ try {
         throw 'Installed binary remains after purge'
     }
     $report.no_installed_binaries_after_uninstall = $true
-    if ($CandidateVersion -eq 'rc18','rc19') {
+    if ($CandidateVersion -in @('rc18','rc19')) {
         $roots=@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
         $registered=@(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.UninstallString -and $_.UninstallString.IndexOf($maintenance,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
         $report.uninstall_registry_absent=($registered.Count -eq 0)
