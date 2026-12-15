@@ -610,26 +610,15 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Fetch exact public source revisions without post-job checkout hooks
-        timeout-minutes: 4
-        shell: pwsh
-        run: |
-          $env:GIT_TERMINAL_PROMPT='0'
-          function Invoke-Git {
-            & git @args
-            if ($LASTEXITCODE -ne 0) { throw "Git command failed: $LASTEXITCODE" }
-          }
-          function Get-ExactSource([string]$directory,[string]$url,[string]$revision) {
-            Invoke-Git -C $directory init -q
-            Invoke-Git -C $directory -c core.autocrlf=false fetch --no-tags --depth=1 $url $revision
-            Invoke-Git -C $directory -c core.autocrlf=false checkout --detach FETCH_HEAD
-            $actual = (& git -C $directory rev-parse HEAD).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne $revision) { throw "Unexpected checked out revision: $actual" }
-          }
-          Get-ExactSource $PWD.Path "https://github.com/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
-          $awg = Join-Path $PWD 'awg-source'
-          New-Item -ItemType Directory -Path $awg | Out-Null
-          Get-ExactSource $awg 'https://github.com/amnezia-vpn/amneziawg-go.git' '1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: amnezia-vpn/amneziawg-go
+          ref: 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
+          path: awg-source
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
