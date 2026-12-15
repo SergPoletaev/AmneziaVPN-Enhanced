@@ -399,6 +399,22 @@ jobs:
           if(@($result.SelectNodes('//Incident[@type="fail"] | //Message[@type="skip"] | //Incident[@type="skip"]')).Count){throw 'IPC test contains a failure or skip'}
           Write-Host '64 explicit IPC regression rows PASS: four acknowledgements and 60 original routing cases.'
       - name: Compile client and service (no subscriber credentials)
+      - name: Verify Windows service graceful shutdown on the compiled binary
+        if: needs.audit.outputs.compile == 'true'
+        shell: pwsh
+        run: |
+          $tokens=$null;$errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'stage8/test-shutdown.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw ($errors|Out-String)}
+          ./stage8/test-shutdown.ps1 -BuildRoot (Join-Path $PWD 'candidate/deploy/build')
+      - name: Upload Windows service shutdown evidence
+        if: always() && needs.audit.outputs.compile == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Windows-service-shutdown-evidence
+          path: ${{ runner.temp }}/vopren-service-shutdown-report.json
+          if-no-files-found: warn
+          retention-days: 7
         working-directory: candidate
         shell: pwsh
         run: |

@@ -1,9 +1,31 @@
-"""Make Windows service STOP asynchronous before packaging RC4."""
+"""Make Windows STOP asynchronous and destroy the daemon in safe order."""
 from pathlib import Path
 import subprocess
 import sys
 
 PATH = "service/src/qtservice_win.cpp"
+LOCALSERVER_PATH = "service/server/localserver.cpp"
+LOCALSERVER_SIGNAL_OLD = '''#ifdef Q_OS_WIN
+    // Signal handling for a proper shutdown.
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit,
+                     []() { WindowsDaemon::instance()->deactivate(); });
+#endif'''
+LOCALSERVER_DTOR_OLD = '''LocalServer::~LocalServer()
+{
+    qDebug() << "Local server stopped";
+}'''
+LOCALSERVER_DTOR_NEW = '''LocalServer::~LocalServer()
+{
+#ifdef Q_OS_WIN
+    // LocalServer owns WindowsDaemon as a member. Deactivate it here, before
+    // member destruction; SystemService::stop deletes LocalServer before
+    // QCoreApplication emits aboutToQuit.
+    if (!WindowsDaemon::instance()->deactivate()) {
+        qWarning() << "Windows daemon cleanup incomplete during shutdown";
+    }
+#endif
+    qDebug() << "Local server stopped";
+}'''
 STOP_OLD = '''    case SERVICE_CONTROL_STOP: // 1
         instance->setStatus(SERVICE_STOP_PENDING);
         QCoreApplication::postEvent(instance->controllerHandler, new QEvent(QEvent::Type(QEvent::User + code)));
@@ -88,11 +110,25 @@ def main(root):
     if crlf:
         text = text.replace("\n", "\r\n")
     path.write_bytes(text.encode("utf-8"))
-    git(root, "add", "--", PATH)
-    if git(root, "diff", "--cached", "--name-only") != PATH:
+    localserver = root / LOCALSERVER_PATH
+    local_raw = localserver.read_bytes()
+    local_crlf = b"\r\n" in local_raw
+    local_text = local_raw.decode("utf-8").replace("\r\n", "\n")
+    if local_text.count(LOCALSERVER_SIGNAL_OLD) != 1:
+        raise RuntimeError("Unexpected Windows daemon shutdown callback anchor")
+    local_text = local_text.replace(LOCALSERVER_SIGNAL_OLD, "")
+    if local_text.count(LOCALSERVER_DTOR_OLD) != 1:
+        raise RuntimeError("Unexpected LocalServer destructor anchor")
+    local_text = local_text.replace(LOCALSERVER_DTOR_OLD, LOCALSERVER_DTOR_NEW)
+    if local_crlf:
+        local_text = local_text.replace("\n", "\r\n")
+    localserver.write_bytes(local_text.encode("utf-8"))
+    git(root, "add", "--", PATH, LOCALSERVER_PATH)
+    expected = "\n".join(sorted([PATH, LOCALSERVER_PATH]))
+    if git(root, "diff", "--cached", "--name-only") != expected:
         raise RuntimeError("Service patch scope mismatch")
     git(root, "diff", "--cached", "--check")
-    git(root, "commit", "-m", "Enhanced: return promptly from Windows service STOP handler")
+    git(root, "commit", "-m", "Enhanced: serialize Windows service STOP and daemon teardown")
     if git(root, "status", "--porcelain"):
         raise RuntimeError("Service candidate not clean")
 
