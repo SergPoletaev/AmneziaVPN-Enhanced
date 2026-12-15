@@ -1,2 +1,2 @@
-mode=smoke-source-check
-request=2026-12-16-validate-smoke-source-acquisition
+mode=package
+request=2026-12-16-vopren-1.0.0-stable-final-build
