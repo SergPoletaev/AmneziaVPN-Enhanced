@@ -415,6 +415,13 @@ try {
             }
             & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence -OverlayProbe $AwgOverlayProbe
             $report.awg_direct_fixture_passed=$true
+            if($env:VOPREN_EXPECT_AWG_DATA_PATH -eq '1'){
+                $data=Join-Path $env:ProgramData 'VoPreN-AWG'
+                $log=Join-Path $data 'log.bin'
+                $legacy=Join-Path $env:ProgramFiles 'AmneziaWG'
+                $report.awg_data_path_verified=((Test-Path -LiteralPath $log -PathType Leaf) -and !(Test-Path -LiteralPath $legacy))
+                if(!$report.awg_data_path_verified){throw 'AWG data path not isolated under ProgramData'}
+            }
             if($daemonFailure){throw $daemonFailure}
             $report.awg_peer_probe_passed = $true
         } catch {

@@ -2,8 +2,22 @@ param([Parameter(Mandatory)][string]$PeerExe,[Parameter(Mandatory)][string]$Serv
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'Disposable hosted runner only'}
 $expected=Join-Path $env:ProgramFiles 'VoPreN\AmneziaVPN-service.exe'
-$record=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'" -OperationTimeoutSec 10
-if($ServiceExe -ne $expected -or !$record -or $record.PathName.Trim('"') -ne $expected -or $record.State -ne 'Running'){throw 'Not exact installed RC17 service'}
+$daemonPid=0
+function Get-InstalledDaemonPid {
+    # Read-only SCM identity query. Avoid the WMI startup timeout.
+    $query=@(& sc.exe queryex 'AmneziaVPN-service' 2>&1)
+    $code=$LASTEXITCODE
+    $joined=$query -join [Environment]::NewLine
+    $match=[regex]::Match($joined,'(?m)^\s*PID\s*:\s*(\d+)\s*$')
+    if($code -ne 0 -or !$match.Success -or $joined -notmatch '(?m)^\s*STATE\s*:\s*4\s'){throw 'Installed daemon not running'}
+    $id=[int]$match.Groups[1].Value
+    if($id -le 0){throw 'Invalid daemon PID'}
+    $process=Get-Process -Id $id -ErrorAction Stop
+    try{
+        if($ServiceExe -ne $expected -or $process.Path -ne $expected -or $process.HasExited){throw 'Unexpected installed VoPreN daemon'}
+        return $id
+    }finally{$process.Dispose()}
+}
 $name='AmneziaWGTunnel$AmneziaVPN'
 function Assert-Idle {
     $null=& sc.exe query $name 2>&1
@@ -34,13 +48,19 @@ function Wait-Event($reader,[string]$type){
     }while($watch.ElapsedMilliseconds -lt 40000)
     throw 'Expected daemon event missing'
 }
-Assert-Idle
-$baseline=Snapshot
-$dir=Join-Path $env:RUNNER_TEMP ('vopren-daemon-cycle-'+[guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory $dir|Out-Null
-$report=[ordered]@{schema=3;passed=$false;cycles=@();attempts=@();baseline_restored=$false;error=$null;failure_stage=$null}
+$dir=$null
+$report=[ordered]@{schema=4;passed=$false;cycles=@();attempts=@();baseline_restored=$false;error=$null;failure_stage='entry';error_type=$null;error_id=$null;script_line=$null}
 $peer=$null;$pipe=$null;$writer=$null;$reader=$null;$failure=$null;$active=$false;$pending=$null;$attempt=$null;$watchActivation=$null;$httpTask=$null;$http=$null
 try{
+    $report.failure_stage='installed daemon identity'
+    $daemonPid=Get-InstalledDaemonPid
+    $report.failure_stage='initial idle verification'
+    Assert-Idle
+    $report.failure_stage='initial network snapshot'
+    $baseline=Snapshot
+    $report.failure_stage='local peer creation'
+    $dir=Join-Path $env:RUNNER_TEMP ('vopren-daemon-cycle-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $dir|Out-Null
     $peer=Start-Process -FilePath $PeerExe -ArgumentList ('"'+$dir+'"') -PassThru -RedirectStandardOutput (Join-Path $dir 'peer.out') -RedirectStandardError (Join-Path $dir 'peer.err')
     $fixture=Join-Path $dir 'fixture.json'
     for($j=0;$j -lt 100 -and !(Test-Path $fixture);$j++){if($peer.HasExited){throw 'Peer exited'};Start-Sleep -Milliseconds 100}
@@ -57,7 +77,9 @@ try{
     $activation=[ordered]@{type='activate';privateKey=$values.PrivateKey;serverPublicKey=$values.PublicKey;serverPort=$port;deviceIpv4Address='10.253.72.1/30';deviceIpv6Address='fd58:baa6:dead::1';serverIpv4AddrIn='127.0.0.1';serverIpv4Gateway='127.0.0.1';deviceMTU='1380';persistentKeepalive='2';primaryDnsServer='10.253.72.2';allowedIPAddressRanges=@(@{address='10.253.72.2';range=32;isIpv6=$false});excludedAddresses=@('127.0.0.1');vpnDisabledApps=@();allowedDnsServers=@();killSwitchOption='false';domainRoutingEnabled=$false}
     foreach($key in @('Jc','Jmin','Jmax','S1','S2','H1','H2','H3','H4')){$activation[$key]=[string]$values[$key]}
     foreach($cycle in 1..3){
+        $report.failure_stage="cycle $cycle idle verification"
         Assert-Idle
+        $report.failure_stage="cycle $cycle daemon status"
         $pipe=[IO.Pipes.NamedPipeClientStream]::new('.','amneziavpn',[IO.Pipes.PipeDirection]::InOut)
         $pipe.Connect(5000)
         $writer=[IO.StreamWriter]::new($pipe,[Text.UTF8Encoding]::new($false),4096,$true)
@@ -97,8 +119,10 @@ try{
                 else{$pending=$reader.ReadLineAsync()}
             }
             if($peer.HasExited){throw 'Local peer exited during activation'}
-            $daemonProcess=Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue
-            if(!$daemonProcess -or $daemonProcess.HasExited){throw 'Original daemon process exited during activation'}
+            $daemonProcess=Get-Process -Id $daemonPid -ErrorAction SilentlyContinue
+            try{
+                if(!$daemonProcess -or $daemonProcess.HasExited){throw 'Original daemon process exited during activation'}
+            }finally{if($daemonProcess){$daemonProcess.Dispose()}}
             $iface=$null
             foreach($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
                 if($nic.Name -ne 'AmneziaVPN' -or $nic.OperationalStatus -ne [Net.NetworkInformation.OperationalStatus]::Up){continue}
@@ -111,7 +135,7 @@ try{
             if($watchActivation.ElapsedMilliseconds-$lastObservation -ge 3000 -or $attempt.address_ready -ne $lastAddress){
                 $lastObservation=$watchActivation.ElapsedMilliseconds
                 $lastAddress=$attempt.address_ready
-                $attempt.observations+=@{elapsed_ms=$lastObservation;daemon_pid=$record.ProcessId;address_ready=$attempt.address_ready;connected_event=$connected;peer_alive=$true;http_pending=[bool]$httpTask}
+                $attempt.observations+=@{elapsed_ms=$lastObservation;daemon_pid=$daemonPid;address_ready=$attempt.address_ready;connected_event=$connected;peer_alive=$true;http_pending=[bool]$httpTask}
             }
             # The fixture peer can only be reached over the local tunnel.
             # Validate the selected route before any HTTP request, but
@@ -152,7 +176,7 @@ try{
         $match=[regex]::Match(($query -join "`n"),'(?m)^\s*PID\s*:\s*(\d+)\s*$')
         if($queryCode -ne 0 -or !$match.Success){throw 'Cannot establish tunnel SCM process identity'}
         $tunnelProcess=Get-Process -Id ([int]$match.Groups[1].Value) -ErrorAction Stop
-        if($tunnelProcess.Id -eq $record.ProcessId -or $tunnelProcess.Path -ne $ServiceExe){throw 'Unexpected tunnel process identity'}
+        if($tunnelProcess.Id -eq $daemonPid -or $tunnelProcess.Path -ne $ServiceExe){throw 'Unexpected tunnel process identity'}
         $attempt.tunnel_pid=$tunnelProcess.Id
         $report.failure_stage='deactivation'
         $attempt.error=$null
@@ -176,7 +200,14 @@ try{
     $report.passed=($report.cycles.Count -eq 3 -and $report.baseline_restored)
     if(!$report.passed){throw 'Daemon cycle gate failed'}
     $report.failure_stage=$null
-}catch{$failure=$_.Exception.Message;$report.error=$failure;if($attempt -and $watchActivation){$attempt.failure_elapsed_ms=$watchActivation.ElapsedMilliseconds}}
+}catch{
+    $failure=$_.Exception.Message
+    $report.error=$failure
+    $report.error_type=$_.Exception.GetType().FullName
+    $report.error_id=$_.FullyQualifiedErrorId
+    $report.script_line=$_.InvocationInfo.ScriptLineNumber
+    if($attempt -and $watchActivation){$attempt.failure_elapsed_ms=$watchActivation.ElapsedMilliseconds}
+}
 finally{
     if($http){$http.Dispose()}
     # Write failed observations before potentially slow cleanup.
@@ -194,7 +225,7 @@ finally{
     }
     if($writer){$writer.Dispose()};if($reader){$reader.Dispose()};if($pipe){$pipe.Dispose()}
     if($peer){if(!$peer.HasExited){Stop-Process -Id $peer.Id -Force};$peer.Dispose()}
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if($dir -and (Test-Path -LiteralPath $dir)){Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue}
     $report|ConvertTo-Json -Depth 8|Set-Content (Join-Path $Evidence 'awg-daemon-reconnect.json') -Encoding utf8
 }
 if($failure){throw $failure}
