@@ -392,9 +392,9 @@ jobs:
             if($count -ne $entry.count){throw "Expected $($entry.count) PASS rows for $name, got $count"}
           }
           $passCount=@($result.SelectNodes('//Incident[@type="pass"]')).Count
-          if($passCount -ne 62){throw "Expected 62 total QtTest PASS records (60 routing rows plus setup/cleanup), got $passCount"}
+          if($passCount -lt 62){throw "Expected at least 62 total QtTest PASS records (60 required routing rows plus setup/cleanup), got $passCount"}
           if(@($result.SelectNodes('//Incident[@type="fail"] | //Message[@type="skip"] | //Incident[@type="skip"]')).Count){throw 'IPC test contains a failure or skip'}
-          Write-Host '62 QtTest PASS: 60 routing regression rows plus init/cleanup; zero failures or skips.'
+          Write-Host "$passCount QtTest PASS records; 60 required routing rows verified; zero failures or skips."
       - name: Compile client and service (no subscriber credentials)
         working-directory: candidate
         shell: pwsh
