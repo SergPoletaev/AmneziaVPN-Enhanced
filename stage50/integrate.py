@@ -293,10 +293,10 @@ bool IpSplitTunnelingUiController::isDynamicDomainRoutingEnabled() const""")
 
 void TestDomainRouting::tunConfigAccepted()""")
     # Keep candidate identity coherent; preserve binary/service IDs.
-    rep("deploy/installer/qif/controlscript.js","RC17 - CONTROLLED PILOT","RC18 - CONTROLLED PILOT")
+    rep("deploy/installer/qif/controlscript.js","1.0.0 STABLE","RC18 - CONTROLLED PILOT")
     page="client/ui/qml/Pages2/PageSettingsAbout.qml"
     old=changes.get(page,(root/page).read_text(encoding="utf-8"))
-    if old.count("VoPreN 1.0.0 RC17 Pilot")!=2:
+    if old.count("VoPreN 1.0.0 Stable")!=2:
         raise RuntimeError("RC18 about anchor")
     changes[page]=old.replace("VoPreN 1.0.0 RC17 Pilot","VoPreN 1.0.0 RC18 Pilot")
     # Russian labels, no changes to default routing settings.
