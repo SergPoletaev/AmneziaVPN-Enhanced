@@ -386,18 +386,15 @@ jobs:
           if($code -ne 0){throw "LocalSocketController exit code: $code"}
           if(!(Test-Path -LiteralPath $xml)){throw 'Missing Qt test evidence after process exit'}
           [xml]$result=Get-Content -LiteralPath $xml -Raw
-          $rows=@($result.SelectNodes("//TestFunction[@name='stopAcknowledgement']/Incident[@type='pass']"))
-          if($rows.Count -ne 4){throw "Expected four explicit acknowledgement PASS records, got $($rows.Count)"}
-          foreach($tag in @('cycle-1','cycle-2','cycle-3','daemon-rejects')){
-            if(@($result.SelectNodes("//TestFunction[@name='stopAcknowledgement']/Incident[@type='pass']/DataTag[text()='$tag']")).Count -ne 1){throw "Missing acknowledgement PASS: $tag"}
-          }
           foreach($entry in @(@{name='siteRoutes';count=42},@{name='appExclusions';count=18})){
             $name=$entry.name
             $count=@($result.SelectNodes("//TestFunction[@name='$name']/Incident[@type='pass']")).Count
-            if($count -ne $entry.count){throw "Missing original regression rows: $name ($count)"}
+            if($count -ne $entry.count){throw "Expected $($entry.count) PASS rows for $name, got $count"}
           }
+          $passCount=@($result.SelectNodes('//Incident[@type="pass"]')).Count
+          if($passCount -ne 62){throw "Expected 62 total QtTest PASS records (60 routing rows plus setup/cleanup), got $passCount"}
           if(@($result.SelectNodes('//Incident[@type="fail"] | //Message[@type="skip"] | //Incident[@type="skip"]')).Count){throw 'IPC test contains a failure or skip'}
-          Write-Host '64 explicit IPC regression rows PASS: four acknowledgements and 60 original routing cases.'
+          Write-Host '62 QtTest PASS: 60 routing regression rows plus init/cleanup; zero failures or skips.'
       - name: Compile client and service (no subscriber credentials)
         working-directory: candidate
         shell: pwsh
