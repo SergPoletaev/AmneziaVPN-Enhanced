@@ -389,11 +389,33 @@ try {
         $report.awg_peer_probe_passed = $false
         try {
             if ($CandidateVersion -notin @('rc13','rc14','rc15','rc16','rc17','rc18') -or !$report.service_restart) {throw 'Requires installed RC13'}
-            & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence -OverlayProbe $AwgOverlayProbe
+            # Test the ordinary daemon lifecycle before the separate fixture
+            # that manually creates a temporary AWG tunnel service.
+            # Never substitute direct-fixture success for daemon success.
+            $daemonFailure=$null
             if($CandidateVersion -in @('rc17','rc18')){
-                & (Join-Path $PSScriptRoot '../stage48/awg-daemon-reconnect.ps1') -PeerExe $AwgPeerProbe -ServiceExe $serviceExe -Evidence $evidence
-                $report.awg_daemon_reconnect_passed=$true
+                $report.awg_daemon_reconnect_passed=$false
+                try {
+                    & (Join-Path $PSScriptRoot '../stage48/awg-daemon-reconnect.ps1') -PeerExe $AwgPeerProbe -ServiceExe $serviceExe -Evidence $evidence
+                    $report.awg_daemon_reconnect_passed=$true
+                } catch {
+                    $daemonFailure=$_.Exception.Message
+                    $report.awg_daemon_reconnect_error=$daemonFailure
+                    Write-Warning "Ordinary daemon cycle failed: $daemonFailure"
+                }
+                Save-Report
+                if($daemonFailure){
+                    # Do not start a second fixture unless the normal cleanup
+                    # really left the test network idle.
+                    $null=& sc.exe query 'AmneziaWGTunnel$AmneziaVPN' 2>&1
+                    if($LASTEXITCODE -ne 1060 -or (Get-NetAdapter -Name AmneziaVPN -IncludeHidden -ErrorAction SilentlyContinue) -or (Get-NetIPAddress -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue)){
+                        throw $daemonFailure
+                    }
+                }
             }
+            & (Join-Path $PSScriptRoot '../stage34/awg-peer/run.ps1') -ServiceExe $serviceExe -PeerExe $AwgPeerProbe -Evidence $evidence -OverlayProbe $AwgOverlayProbe
+            $report.awg_direct_fixture_passed=$true
+            if($daemonFailure){throw $daemonFailure}
             $report.awg_peer_probe_passed = $true
         } catch {
             $report.awg_peer_probe_error = $_.Exception.Message

@@ -1,4 +1,4 @@
-name: RC18 exact artifact rollback and reconnect verification
+name: RC18 exact artifact independent daemon and rollback verification
 on:
   push:
     branches: [main]

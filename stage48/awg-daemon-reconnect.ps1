@@ -66,7 +66,7 @@ try{
         $status=Read-Message $reader 5000
         if($status.type -ne 'status' -or $status.connected -ne $false){throw 'Initial daemon state not idle'}
         $active=$true
-        $attempt=[ordered]@{cycle=$cycle;events=@();address_ready=$false;route_ready=$false;payload_attempts=0;payload=$false;process_exit_ms=$null;error=$null}
+        $attempt=[ordered]@{cycle=$cycle;events=@();observations=@();address_ready=$false;route_ready=$false;payload_attempts=0;payload=$false;process_exit_ms=$null;error=$null}
         $report.attempts+= $attempt
         Send-Message $writer $activation
         $ok=$false;$connected=$false
@@ -75,6 +75,7 @@ try{
         # path. Previously HTTP failures hid a daemon rejection for 40s.
         $pending=$reader.ReadLineAsync()
         $tunnelProcess=$null
+        $lastObservation=-5000
         while($watchActivation.ElapsedMilliseconds -lt 45000){
             if($pending -and $pending.IsCompleted){
                 $line=$pending.GetAwaiter().GetResult()
@@ -87,8 +88,18 @@ try{
             }
             $adapter=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue|Select-Object -First 1
             $attempt.address_ready=([bool]$adapter -and $adapter.AddressState -eq 'Preferred')
-            $route=Find-NetRoute -RemoteIPAddress '10.253.72.2' -ErrorAction SilentlyContinue|Where-Object {$_.PSObject.Properties.Name -contains 'DestinationPrefix'}|Select-Object -First 1
+            $route=$null
+            if($attempt.address_ready){
+                $route=Find-NetRoute -RemoteIPAddress '10.253.72.2' -ErrorAction SilentlyContinue|Where-Object {$_.PSObject.Properties.Name -contains 'DestinationPrefix'}|Select-Object -First 1
+            }
             $attempt.route_ready=($attempt.address_ready -and $route -and $route.InterfaceIndex -eq $adapter.InterfaceIndex)
+            if($watchActivation.ElapsedMilliseconds-$lastObservation -ge 3000){
+                $lastObservation=$watchActivation.ElapsedMilliseconds
+                $daemon=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'" -ErrorAction SilentlyContinue
+                $tunnel=Get-CimInstance Win32_Service -Filter ('Name='''+$name+'''') -ErrorAction SilentlyContinue
+                $attempt.observations+=@{elapsed_ms=$lastObservation;daemon_state=$daemon.State;daemon_pid=$daemon.ProcessId;tunnel_state=$tunnel.State;tunnel_pid=$tunnel.ProcessId;address_ready=$attempt.address_ready;route_ready=$attempt.route_ready;peer_alive=(!$peer.HasExited)}
+                if(!$daemon -or $daemon.State -ne 'Running' -or $daemon.ProcessId -ne $record.ProcessId){throw 'Original daemon process changed during activation'}
+            }
             if(!$tunnelProcess){
                 $svc=Get-CimInstance Win32_Service -Filter ('Name='''+$name+'''') -ErrorAction SilentlyContinue
                 if($svc -and $svc.ProcessId -gt 0){
@@ -119,6 +130,7 @@ try{
         $tunnelProcess.Dispose()
         if((Snapshot) -ne $baseline){throw 'Route/DNS baseline not restored'}
         $report.cycles+=@{cycle=$cycle;encrypted_payload=$true;disconnect_ms=$watch.ElapsedMilliseconds;scm_absent_at_ack=$true;baseline_restored=$true}
+        $report|ConvertTo-Json -Depth 8|Set-Content (Join-Path $Evidence 'awg-daemon-reconnect.json') -Encoding utf8
         $writer.Dispose();$reader.Dispose();$pipe.Dispose()
         $writer=$null;$reader=$null;$pipe=$null
     }
@@ -141,7 +153,7 @@ finally{
     if($writer){$writer.Dispose()};if($reader){$reader.Dispose()};if($pipe){$pipe.Dispose()}
     if($peer){if(!$peer.HasExited){Stop-Process -Id $peer.Id -Force};$peer.Dispose()}
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-    $report|ConvertTo-Json -Depth 6|Set-Content (Join-Path $Evidence 'awg-daemon-reconnect.json') -Encoding utf8
+    $report|ConvertTo-Json -Depth 8|Set-Content (Join-Path $Evidence 'awg-daemon-reconnect.json') -Encoding utf8
 }
 if($failure){throw $failure}
 Write-Host 'Three installed daemon AWG connect/data/disconnect cycles; immediate SCM absence and route/DNS restoration PASS'
