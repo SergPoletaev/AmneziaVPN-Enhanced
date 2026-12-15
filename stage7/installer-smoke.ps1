@@ -56,6 +56,16 @@ $report = [ordered]@{
     clean_install = $false
     service_start = $false
     service_stop = $false
+    service_stop_clean = $false
+    service_before_stop = $null
+    service_after_stop = $null
+    service_stop_events = @()
+    service_stop_unexpected_termination = $false
+    service_recovery_actions = @()
+    service_pid_after_restart = $null
+    service_unexpected_termination_count = 0
+    service_unexpected_termination_events = @()
+    no_unexpected_service_termination_events = $false
     service_restart = $false
     client_process_survived = $false
     uninstall = $false
@@ -104,6 +114,34 @@ function Wait-ServiceAbsent([string]$name) {
 function Get-ServiceRecord {
     Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
 }
+function Get-ServiceSnapshot {
+    $r = Get-ServiceRecord
+    if (!$r) { return $null }
+    return [ordered]@{
+        state = [string]$r.State
+        status = [string]$r.Status
+        started = [bool]$r.Started
+        win32_exit_code = $r.ExitCode
+        service_specific_exit_code = $r.ServiceSpecificExitCode
+        process_id = $r.ProcessId
+        start_mode = [string]$r.StartMode
+        path_name = [string]$r.PathName
+    }
+}
+function Get-ServiceControlEvents([datetime]$Start, [datetime]$End) {
+    $events = @(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager';StartTime=$Start;EndTime=$End;Id=@(7031,7034,7035,7036,7045)} -MaxEvents 100 -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match [regex]::Escape($service) })
+    return @($events | ForEach-Object {
+        [ordered]@{
+            time_utc = $_.TimeCreated.ToUniversalTime().ToString('o')
+            id = $_.Id
+            record_id = $_.RecordId
+            level = $_.LevelDisplayName
+            message = if ($_.Id -eq 7045) {'Service installation event (command line omitted)'} else {$_.Message}
+            xml = if ($_.Id -eq 7045) {$null} else {$_.ToXml()}
+        }
+    })
+}
 # The upstream Windows QLocalServer uses local:AmneziaVpnIpcInterface.
 # A successful open tests the transport only; no RPC or privileged operation.
 function Test-ServicePipe([bool]$Expected) {
@@ -133,6 +171,7 @@ function Assert-Refused([string]$label) {
     }
 }
 $sentinel = $false
+$testStarted = Get-Date
 try {
     Save-Report
     $info = Get-Content -Raw -LiteralPath (Join-Path $artifact 'build-info.json') | ConvertFrom-Json
@@ -300,6 +339,9 @@ try {
         & sc.exe queryex $service | Out-Host
         if (!$ready) { throw 'SCM did not report STOP acceptance within 30 seconds' }
         $report.service_stop_accepted = $true
+        $report.service_before_stop = Get-ServiceSnapshot
+        $report.service_recovery_actions = @(& sc.exe qfailure $service 2>&1 | ForEach-Object { "$_" })
+        $stopStarted = Get-Date
         Start-Sleep -Seconds 2
         $stopOutput = (& sc.exe stop $service 2>&1 | Out-String)
         $stopCode = $LASTEXITCODE
@@ -307,10 +349,18 @@ try {
         $report.service_stop_exit = $stopCode
         if ($stopCode -ne 0) { throw "sc stop failed: $stopCode" }
         (Get-TestService $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        $stopEnded = Get-Date
+        $report.service_after_stop = Get-ServiceSnapshot
+        $report.service_stop_events = @(Get-ServiceControlEvents $stopStarted.AddSeconds(-2) $stopEnded.AddSeconds(2))
+        $report.service_stop_unexpected_termination = @($report.service_stop_events | Where-Object { $_.id -in @(7031,7034) }).Count -gt 0
+        $report.service_stop_clean = (!$report.service_stop_unexpected_termination -and $report.service_after_stop -and
+            $report.service_after_stop.win32_exit_code -eq 0 -and $report.service_after_stop.service_specific_exit_code -eq 0)
+        $report.service_stop_query = @(& sc.exe queryex $service 2>&1 | ForEach-Object { "$_" })
         $report.service_stop = $true
         if ($Extended) { $report.ipc_absent_after_stop = Test-ServicePipe $false }
         Start-Service -Name $service
         (Get-TestService $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        $report.service_pid_after_restart = (Get-ServiceRecord).ProcessId
         $report.service_restart = $true
         if ($Extended) { $report.ipc_after_restart = Test-ServicePipe $true }
     } catch {
@@ -516,9 +566,13 @@ try {
     }
     Save-Report
     if (!$report.no_processes_after_uninstall) { throw 'VPN process remains after purge (30s grace period; see process IDs)' }
-    $report.clean_lifecycle_passed = ($report.clean_install -and $report.service_start -and $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
+    $unexpectedStopEvents = @(Get-ServiceControlEvents $testStarted (Get-Date) | Where-Object { $_.id -in @(7031,7034) })
+    $report.service_unexpected_termination_count = $unexpectedStopEvents.Count
+    $report.service_unexpected_termination_events = $unexpectedStopEvents
+    $report.no_unexpected_service_termination_events = ($unexpectedStopEvents.Count -eq 0)
+    $report.clean_lifecycle_passed = ($report.clean_install -and $report.service_start -and $report.service_stop -and $report.service_stop_clean -and $report.service_restart -and $report.client_process_survived -and $report.uninstall -and $report.no_unexpected_service_termination_events)
     $report.passed = ($report.existing_service_guard -and $report.service_start -and
-        $report.service_stop -and $report.service_restart -and $report.client_process_survived -and $report.uninstall)
+        $report.service_stop -and $report.service_stop_clean -and $report.service_restart -and $report.client_process_survived -and $report.uninstall -and $report.no_unexpected_service_termination_events)
     if ($Extended) {
         $report.passed = ($report.passed -and $report.extended_guard -and $report.ipc_after_start -and
             $report.ipc_after_restart -and $report.ipc_absent_after_stop -and $report.ipc_absent_after_uninstall -and
@@ -553,15 +607,20 @@ try {
     }
     try {
         & sc.exe queryex $service 2>&1 | Out-File -Encoding utf8 (Join-Path $evidence 'sc-final.txt')
-        $since = (Get-Date).AddMinutes(-15)
-        Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match 'AmneziaVPN' } |
-            Select-Object TimeCreated, Id, LevelDisplayName, @{Name='Message';Expression={
-                 # SCM 7045 includes the tunnel command line with ephemeral keys.
-                 # Never archive command lines or profile secrets from SCM events.
-                 if ($_.Id -eq 7045) {'Service installation event (command line omitted)'} else {$_.Message}
-             }} |
-            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-events.json')
+        $since = $testStarted
+        $systemEvents = @(Get-ServiceControlEvents $since (Get-Date))
+        $applicationFaults = @(Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$since;Id=@(1000,1001,1026)} -MaxEvents 100 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'AmneziaVPN-service\.exe' } |
+            ForEach-Object { [ordered]@{time_utc=$_.TimeCreated.ToUniversalTime().ToString('o');id=$_.Id;provider=$_.ProviderName;record_id=$_.RecordId;message=$_.Message;xml=$_.ToXml()} })
+        $diagnostics = [ordered]@{
+            current_service = Get-ServiceSnapshot
+            sc_queryex = @(& sc.exe queryex $service 2>&1 | ForEach-Object { "$_" })
+            sc_qfailure = @(& sc.exe qfailure $service 2>&1 | ForEach-Object { "$_" })
+            sc_qfailureflag = @(& sc.exe qfailureflag $service 2>&1 | ForEach-Object { "$_" })
+            system_events = $systemEvents
+            application_faults = $applicationFaults
+        }
+        $diagnostics | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-events.json')
         $log = Join-Path $env:ProgramData 'AmneziaVPN\log\AmneziaVPN-service.log'
         if (Test-Path -LiteralPath $log) {
             Get-Content -LiteralPath $log -Tail 150 | Set-Content -Encoding utf8 (Join-Path $evidence 'service-log-tail.txt')
