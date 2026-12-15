@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-15-rc19-installer-lifecycle-fix-v2
+request=2026-12-16-rc19-qt-test-gate-additive-fix
