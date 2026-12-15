@@ -266,7 +266,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && needs.audit.outputs.package == 'true'
         with:
-          name: ${{ needs.audit.outputs.validation_only == 'true' && 'RC18-native-diagnostic-test-evidence' || 'RC18-native-diagnostic-test-evidence' }}
+          name: ${{ needs.audit.outputs.validation_only == 'true' && 'RC19-native-diagnostic-test-evidence' || 'RC19-native-diagnostic-test-evidence' }}
           path: |
             diagnostics-build/*Test.txt
             diagnostics-build/*Test.xml
@@ -532,9 +532,9 @@ jobs:
         run: |
           $ifw = $env:VOPREN_IFW_ROOT
           if(!$ifw -or $env:VOPREN_IFW_VERSION -cne '4.11.1-0-202612021339' -or !(Test-Path -LiteralPath (Join-Path $ifw 'bin/binarycreator.exe'))){throw 'Modern IFW unavailable; no fallback to 4.7'}
-          $name = 'VoPreN_1.0.0-rc18_WINDOWS-X64_PILOT'
+          $name = 'VoPreN_1.0.0-rc19_WINDOWS-X64_PILOT'
           if(!(Test-Path -LiteralPath $env:VOPREN_IFW_BINARYCREATOR -PathType Leaf) -or !(Test-Path -LiteralPath $env:VOPREN_IFW_INSTALLERBASE -PathType Leaf)){throw 'Verified IFW tools missing'}
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC18 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN" -D "CPACK_IFW_BINARYCREATOR_EXECUTABLE=$env:VOPREN_IFW_BINARYCREATOR" -D "CPACK_IFW_INSTALLERBASE_EXECUTABLE=$env:VOPREN_IFW_INSTALLERBASE" -D "CPACK_IFW_FRAMEWORK_VERSION_FORCED=4.11.1"
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC19 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN" -D "CPACK_IFW_BINARYCREATOR_EXECUTABLE=$env:VOPREN_IFW_BINARYCREATOR" -D "CPACK_IFW_INSTALLERBASE_EXECUTABLE=$env:VOPREN_IFW_INSTALLERBASE" -D "CPACK_IFW_FRAMEWORK_VERSION_FORCED=4.11.1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -556,7 +556,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info.source_patch_sha256=(Get-FileHash -LiteralPath "$out/source-changes.patch" -Algorithm SHA256).Hash.ToLowerInvariant()
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
-          Copy-Item ../docs/rc18-pilot.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../docs/rc19-pilot.md "$out/READ-ME-FIRST.md"
           Copy-Item ../stage46/cdn-presets "$out/CDN-presets" -Recurse
           New-Item -ItemType Directory "$out/Routing-Benchmark" | Out-Null
           foreach($file in @('START-BENCHMARK.cmd','Benchmark.ps1','Benchmark-Core.ps1','README-RU.txt')){
@@ -572,7 +572,7 @@ jobs:
         if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: VoPreN-1.0.0-rc18-Windows-x64-PILOT
+          name: VoPreN-1.0.0-rc19-Windows-x64-PILOT
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -674,10 +674,10 @@ jobs:
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
             if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
           } finally {Pop-Location}
-      - name: Download exact RC18 artifact from this run
+      - name: Download exact RC19 artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: VoPreN-1.0.0-rc18-Windows-x64-PILOT
+          name: VoPreN-1.0.0-rc19-Windows-x64-PILOT
           path: candidate-package
       - name: Extract exact compiler and validate source patch against package metadata
         shell: pwsh
@@ -719,7 +719,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build overlay-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-      - name: RC18 clean install, installed AWG reconnect, domain trial and uninstall
+      - name: RC19 clean install, installed AWG reconnect, domain trial and uninstall
         timeout-minutes: 16
         shell: pwsh
         env:
@@ -729,12 +729,12 @@ jobs:
           $env:VOPREN_FINAL_ROUTING_TRIAL='1'
           $env:VOPREN_EXPECT_AWG_DATA_PATH='1'
           $env:VOPREN_TEST_FENCE_RECOVERY=(Resolve-Path fence-build/Release/vopren_fence_recovery.exe).Path
-          ./stage7/installer-smoke.ps1 -CandidateVersion rc18 -Extended -LiveRoutes -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
+          ./stage7/installer-smoke.ps1 -CandidateVersion rc19 -Extended -LiveRoutes -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC18-installer-lifecycle-runtime-evidence
+          name: RC19-installer-lifecycle-runtime-evidence
           path: |
             smoke-evidence/*.json
             smoke-evidence/*.txt
