@@ -64,7 +64,7 @@ try {
     if(Get-Service -Name 'AmneziaWGTunnel$AmneziaVPN' -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AWG tunnel service'}
     $root=(Resolve-Path -LiteralPath $BuildRoot).Path
     $matches=@(Get-ChildItem -LiteralPath $root -Filter 'AmneziaVPN-service.exe' -File -Recurse -ErrorAction Stop |
-        Where-Object {$_.FullName -match '[\\/]service[\\/]server[\\/]Release[\\/]AmneziaVPN-service\.exe$'})
+        Where-Object {$_.DirectoryName.EndsWith([IO.Path]::Combine('service','server','Release'),[StringComparison]::OrdinalIgnoreCase)})
     if($matches.Count -ne 1){throw "Expected one Release service binary, found $($matches.Count)"}
     $exe=$matches[0]
     $report.service_exe=$exe.FullName
