@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced' -or $env:RUNNER_OS -ne 'Windows') {
+    $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Disposable hosted runner only'
 }
 if (Get-Service -Name 'AmneziaWGTunnel$AmneziaVPN' -ErrorAction SilentlyContinue) { throw 'No active tunnel allowed' }
