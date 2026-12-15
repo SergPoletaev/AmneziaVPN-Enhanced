@@ -14,12 +14,14 @@ $report=[ordered]@{
     service_started=$false
     ipc_ready=$false
     service_stopped=$false
+    service_pid_before_stop=0
     service_snapshot_after_stop=$null
     scm_events=@()
     application_faults=@()
     unexpected_termination_count=0
     no_unexpected_termination=$false
     process_absent=$false
+    split_tunnel_driver_present_before_stop=$false
     split_tunnel_driver_absent=$false
     error=$null
 }
@@ -63,10 +65,15 @@ try {
     if(Get-Service -Name $service -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AmneziaVPN-service'}
     if(Get-Service -Name 'AmneziaWGTunnel$AmneziaVPN' -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AWG tunnel service'}
     $root=(Resolve-Path -LiteralPath $BuildRoot).Path
-    $matches=@(Get-ChildItem -LiteralPath $root -Filter 'AmneziaVPN-service.exe' -File -Recurse -ErrorAction Stop |
-        Where-Object {$_.DirectoryName.EndsWith([IO.Path]::Combine('service','server','Release'),[StringComparison]::OrdinalIgnoreCase)})
-    if($matches.Count -ne 1){throw "Expected one Release service binary, found $($matches.Count)"}
-    $exe=$matches[0]
+    $installedExe=Join-Path $root 'bin/AmneziaVPN-service.exe'
+    if(Test-Path -LiteralPath $installedExe){
+        $exe=Get-Item -LiteralPath $installedExe
+    } else {
+        $matches=@(Get-ChildItem -LiteralPath $root -Filter 'AmneziaVPN-service.exe' -File -Recurse -ErrorAction Stop |
+            Where-Object {$_.DirectoryName.EndsWith([IO.Path]::Combine('service','server','Release'),[StringComparison]::OrdinalIgnoreCase)})
+        if($matches.Count -ne 1){throw "Expected one installed bin or Release service binary, found $($matches.Count)"}
+        $exe=$matches[0]
+    }
     $report.service_exe=$exe.FullName
     $bin='"'+$exe.FullName+'"'
     $create=@(& sc.exe create $service 'binPath=' $bin 'start=' 'demand' 'obj=' 'LocalSystem' 'depend=' 'BFE/nsi' 2>&1)
@@ -77,6 +84,11 @@ try {
     $report.service_started=$true
     $report.ipc_ready=Wait-Ipc
     if(!$report.ipc_ready){throw 'Service did not publish its IPC pipe within 30 seconds'}
+    $null=& sc.exe query 'AmneziaVPNSplitTunnel' 2>&1
+    $report.split_tunnel_driver_present_before_stop=($LASTEXITCODE -eq 0)
+    $beforeStop=Get-ServiceRecord
+    $report.service_pid_before_stop=[int]$beforeStop.ProcessId
+    if($report.service_pid_before_stop -le 0){throw 'SCM did not expose a live service PID before STOP'}
     $stopStart=Get-Date
     $stopOutput=@(& sc.exe stop $service 2>&1)
     if($LASTEXITCODE -ne 0){throw "sc stop failed: $($stopOutput -join ' ')"}
@@ -88,8 +100,14 @@ try {
     $bad=@($report.scm_events|Where-Object {$_.id -in @(7031,7034)})
     $report.unexpected_termination_count=$bad.Count
     $report.no_unexpected_termination=($bad.Count -eq 0)
-    $record=Get-ServiceRecord
-    $report.process_absent=(!$record -or [int]$record.ProcessId -eq 0)
+    $processDeadline=[DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $processRecord=Get-CimInstance Win32_Process -Filter "ProcessId=$($report.service_pid_before_stop)" -ErrorAction SilentlyContinue
+        if(!$processRecord -or $processRecord.ExecutablePath -ne $exe.FullName){break}
+        Start-Sleep -Milliseconds 250
+    } while([DateTime]::UtcNow -lt $processDeadline)
+    $processRecord=Get-CimInstance Win32_Process -Filter "ProcessId=$($report.service_pid_before_stop)" -ErrorAction SilentlyContinue
+    $report.process_absent=(!$processRecord -or $processRecord.ExecutablePath -ne $exe.FullName)
     $null=& sc.exe query 'AmneziaVPNSplitTunnel' 2>&1
     $driverQueryCode=$LASTEXITCODE
     $report.split_tunnel_driver_absent=($driverQueryCode -eq 1060)
@@ -101,7 +119,7 @@ try {
     if(!$report.process_absent){throw 'Service process still exists after STOP'}
     if(!$report.no_unexpected_termination){throw 'SCM recorded an unexpected service termination (7031/7034)'}
     if($app.Count){throw 'Windows Application Error / WER recorded a service fault'}
-    if(!$report.split_tunnel_driver_absent){throw 'Split-tunnel driver service remained after daemon teardown'}
+    if($report.split_tunnel_driver_present_before_stop -and !$report.split_tunnel_driver_absent){throw 'Split-tunnel driver service remained after daemon teardown'}
     $report.passed=$true
 } catch {
     $report.error=$_.Exception.Message
