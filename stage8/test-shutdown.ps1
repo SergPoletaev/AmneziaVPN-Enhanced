@@ -65,7 +65,7 @@ try {
     if(Get-Service -Name $service -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AmneziaVPN-service'}
     if(Get-Service -Name 'AmneziaWGTunnel$AmneziaVPN' -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AWG tunnel service'}
     $root=(Resolve-Path -LiteralPath $BuildRoot).Path
-    $installedExe=Join-Path $root 'bin/AmneziaVPN-service.exe'
+    $installedExe=Join-Path $root 'AmneziaVPN-service.exe'
     if(Test-Path -LiteralPath $installedExe){
         $exe=Get-Item -LiteralPath $installedExe
     } else {
