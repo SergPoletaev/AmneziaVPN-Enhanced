@@ -21,6 +21,7 @@ $report=[ordered]@{
     unexpected_termination_count=0
     no_unexpected_termination=$false
     process_absent=$false
+    split_tunnel_driver_present_before_stop=$false
     split_tunnel_driver_absent=$false
     error=$null
 }
@@ -78,6 +79,8 @@ try {
     $report.service_started=$true
     $report.ipc_ready=Wait-Ipc
     if(!$report.ipc_ready){throw 'Service did not publish its IPC pipe within 30 seconds'}
+    $null=& sc.exe query 'AmneziaVPNSplitTunnel' 2>&1
+    $report.split_tunnel_driver_present_before_stop=($LASTEXITCODE -eq 0)
     $beforeStop=Get-ServiceRecord
     $report.service_pid_before_stop=[int]$beforeStop.ProcessId
     if($report.service_pid_before_stop -le 0){throw 'SCM did not expose a live service PID before STOP'}
@@ -111,7 +114,7 @@ try {
     if(!$report.process_absent){throw 'Service process still exists after STOP'}
     if(!$report.no_unexpected_termination){throw 'SCM recorded an unexpected service termination (7031/7034)'}
     if($app.Count){throw 'Windows Application Error / WER recorded a service fault'}
-    if(!$report.split_tunnel_driver_absent){Write-Warning 'Split-tunnel driver service remains; recorded separately from graceful STOP gate'}
+    if($report.split_tunnel_driver_present_before_stop -and !$report.split_tunnel_driver_absent){throw 'Split-tunnel driver service remained after daemon teardown'}
     $report.passed=$true
 } catch {
     $report.error=$_.Exception.Message
