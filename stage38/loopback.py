@@ -11,7 +11,7 @@ if sys.argv[1:]==["--self-test"]:
     stage36["self_test"]()
     raise SystemExit(0)
 if (os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted"
-        or os.environ.get("RUNNER_OS")!="Windows" or os.environ.get("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced"):
+        or os.environ.get("RUNNER_OS")!="Windows" or os.environ.get("GITHUB_REPOSITORY")!="SergPoletaev/VoPreN"):
     raise SystemExit("Disposable hosted runner only")
 if len(sys.argv)!=3:
     raise SystemExit("Invalid arguments")
