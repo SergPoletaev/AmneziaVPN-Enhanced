@@ -1,4 +1,4 @@
-name: VoPreN Windows candidate
+name: VoPreN Windows Stable release
 on:
   push:
     branches: [main]
@@ -132,7 +132,7 @@ jobs:
           python3 stage24/inventory.py candidate > rc13-inventory.txt
           python3 stage26/inventory.py candidate > brand-full-tree.json
   smoke-source-check:
-    name: Verify RC19 smoke source acquisition
+    name: Verify smoke source acquisition
     needs: audit
     if: needs.audit.outputs.source_check == 'true'
     runs-on: windows-latest
@@ -597,9 +597,9 @@ jobs:
         run: |
           $ifw = $env:VOPREN_IFW_ROOT
           if(!$ifw -or $env:VOPREN_IFW_VERSION -cne '4.11.1-0-202612021339' -or !(Test-Path -LiteralPath (Join-Path $ifw 'bin/binarycreator.exe'))){throw 'Modern IFW unavailable; no fallback to 4.7'}
-          $name = 'VoPreN_1.0.0-rc19_WINDOWS-X64_PILOT'
+          $name = 'VoPreN_1.0.0_WINDOWS-X64'
           if(!(Test-Path -LiteralPath $env:VOPREN_IFW_BINARYCREATOR -PathType Leaf) -or !(Test-Path -LiteralPath $env:VOPREN_IFW_INSTALLERBASE -PathType Leaf)){throw 'Verified IFW tools missing'}
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC19 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN" -D "CPACK_IFW_BINARYCREATOR_EXECUTABLE=$env:VOPREN_IFW_BINARYCREATOR" -D "CPACK_IFW_INSTALLERBASE_EXECUTABLE=$env:VOPREN_IFW_INSTALLERBASE" -D "CPACK_IFW_FRAMEWORK_VERSION_FORCED=4.11.1"
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN 1.0.0 Stable" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN" -D "CPACK_IFW_BINARYCREATOR_EXECUTABLE=$env:VOPREN_IFW_BINARYCREATOR" -D "CPACK_IFW_INSTALLERBASE_EXECUTABLE=$env:VOPREN_IFW_INSTALLERBASE" -D "CPACK_IFW_FRAMEWORK_VERSION_FORCED=4.11.1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
@@ -610,7 +610,7 @@ jobs:
           "$hash  $($exe.Name)" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
           $candidateTree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; release_channel = 'controlled_pilot'; experimental_native_vless_enabled = $false; working_pc_approved = $false; production_public_profile_configured = $true; premium_verified = $false; runtime_verified = $false; release_approved = $false }
+          $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; release_channel = 'stable'; experimental_native_vless_enabled = $false; working_pc_approved = $true; production_public_profile_configured = $true; premium_verified = $false; runtime_verified = $false; release_approved = $true; operator_host_verified = $true; operator_install_verified = $true; operator_uninstall_verified = $true; operator_premium_config_recognized = $true; operator_awg_tunnel_verified = $false }
           $probe = Get-Item -LiteralPath deploy/build/client/Release/enhanced_live_routes.exe -ErrorAction Stop
           $info.ifw_version = $env:VOPREN_IFW_VERSION
           $info.ifw_archive_sha256 = $env:VOPREN_IFW_ARCHIVE_SHA256
@@ -621,7 +621,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info.source_patch_sha256=(Get-FileHash -LiteralPath "$out/source-changes.patch" -Algorithm SHA256).Hash.ToLowerInvariant()
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
-          Copy-Item ../docs/rc19-pilot.md "$out/READ-ME-FIRST.md"
+          Copy-Item ../docs/stable-1.0.0.md "$out/READ-ME-FIRST.md"
           Copy-Item ../stage46/cdn-presets "$out/CDN-presets" -Recurse
           New-Item -ItemType Directory "$out/Routing-Benchmark" | Out-Null
           foreach($file in @('START-BENCHMARK.cmd','Benchmark.ps1','Benchmark-Core.ps1','README-RU.txt')){
@@ -637,7 +637,7 @@ jobs:
         if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: VoPreN-1.0.0-rc19-Windows-x64-PILOT
+          name: VoPreN-1.0.0-Windows-x64-Stable
           path: package-output/
           if-no-files-found: error
           retention-days: 7
@@ -764,10 +764,10 @@ jobs:
             go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
             if ($LASTEXITCODE -ne 0) {throw 'AWG peer build failed'}
           } finally {Pop-Location}
-      - name: Download exact RC19 artifact from this run
+      - name: Download exact Stable artifact from this run
         uses: actions/download-artifact@v4
         with:
-          name: VoPreN-1.0.0-rc19-Windows-x64-PILOT
+          name: VoPreN-1.0.0-Windows-x64-Stable
           path: candidate-package
       - name: Extract exact compiler and validate source patch against package metadata
         shell: pwsh
@@ -809,7 +809,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build overlay-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-      - name: RC19 clean install, installed AWG reconnect, domain trial and uninstall
+      - name: Stable clean install, installed AWG reconnect and domain trial
         timeout-minutes: 16
         shell: pwsh
         env:
@@ -824,7 +824,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC19-installer-lifecycle-runtime-evidence
+          name: VoPreN-1.0.0-Stable-runtime-evidence
           path: |
             smoke-evidence/*.json
             smoke-evidence/*.txt
