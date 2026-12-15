@@ -89,7 +89,7 @@ bool Xray::stopDomain(bool releaseFence)
     control = "deploy/installer/qif/controlscript.js"
     data = once(read(control), "RC14 - TEST VM ONLY", "RC15 - CONTROLLED PILOT")
     data = once(data, "Unsigned experimental build. Use only a clean disposable Windows VM. Continue?",
-                "Unsigned controlled pilot. Clean installation only. Preserve the verified RC11 and official rollback installers offline before any trial. Do not continue on a working PC until the pilot gates have passed and you accept the local rollback plan. Native VLESS domain mode is unavailable. Continue?")
+                "Unsigned installer. Windows may display a SmartScreen warning because this build is not code-signed. Install only on a clean system without an existing AmneziaVPN/VoPreN installation. Native VLESS domain routing is unavailable on Windows; ordinary VLESS remains available. Continue?")
     write(control, data)
 
     expected = {service, client, header, about, control}
