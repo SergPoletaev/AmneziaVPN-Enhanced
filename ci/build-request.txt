@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-16-vopren-1.0.0-stable-final-build-v2
+request=2026-12-16-vopren-1.0.0-stable-final-build-v3
