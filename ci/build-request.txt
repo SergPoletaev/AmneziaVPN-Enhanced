@@ -1,2 +1,2 @@
 mode=windows
-request=2026-12-15-split-tunnel-driver-cleanup
+request=2026-12-15-driver-cleanup-settle-check
