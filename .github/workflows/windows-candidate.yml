@@ -230,11 +230,14 @@ jobs:
           modules: 'qtremoteobjects qt5compat qtshadertools qthttpserver qtwebsockets'
           dir: ${{ runner.temp }}
           setup-python: false
-          tools: tools_ifw
           set-env: true
           aqtversion: '==3.3.0'
           py7zrversion: '==0.22.*'
           extra: '--base https://mirrors.ocf.berkeley.edu/qt/'
+      - name: Install modern Qt IFW from official versioned repository
+        if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true'
+        shell: pwsh
+        run: ./stage51/install-ifw.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'vopren-ifw-411')
       - name: Configure MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -507,9 +510,8 @@ jobs:
         working-directory: candidate
         shell: pwsh
         run: |
-          $tools = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/Qt/Tools/QtInstallerFramework" -Filter binarycreator.exe -File -Recurse)
-          if ($tools.Count -ne 1) { throw "Expected one Qt IFW binarycreator, got $($tools.Count)" }
-          $ifw = $tools[0].Directory.Parent.FullName
+          $ifw = $env:VOPREN_IFW_ROOT
+          if(!$ifw -or $env:VOPREN_IFW_VERSION -notmatch '^4\.11\.[01](?:-|$)' -or !(Test-Path -LiteralPath (Join-Path $ifw 'bin/binarycreator.exe'))){throw 'Modern IFW unavailable; no fallback to 4.7'}
           $name = 'VoPreN_1.0.0-rc18_WINDOWS-X64_PILOT'
           cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC18 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -524,6 +526,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $info = [ordered]@{ source_repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"; integration_commit = $env:GITHUB_SHA; candidate_tree = $candidateTree; run_id = $env:GITHUB_RUN_ID; installer_sha256 = $hash; signed = $false; release_channel = 'controlled_pilot'; experimental_native_vless_enabled = $false; working_pc_approved = $false; production_public_profile_configured = $true; premium_verified = $false; runtime_verified = $false; release_approved = $false }
           $probe = Get-Item -LiteralPath deploy/build/client/Release/enhanced_live_routes.exe -ErrorAction Stop
+          $info.ifw_version = $env:VOPREN_IFW_VERSION
+          $info.ifw_archive_sha256 = $env:VOPREN_IFW_ARCHIVE_SHA256
           $info.ci_probe_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $probe.FullName).Hash.ToLowerInvariant()
           Copy-Item -LiteralPath $probe.FullName -Destination "$out/enhanced_live_routes.exe"
           $info | ConvertTo-Json | Set-Content -Encoding utf8 "$out/build-info.json"
