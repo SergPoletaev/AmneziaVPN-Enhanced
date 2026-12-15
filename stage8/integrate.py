@@ -5,6 +5,106 @@ import sys
 
 PATH = "service/src/qtservice_win.cpp"
 LOCALSERVER_PATH = "service/server/localserver.cpp"
+SPLIT_TUNNEL_PATH = "client/platforms/windows/daemon/windowssplittunnel.cpp"
+UNINSTALL_DRIVER_OLD = '''bool WindowsSplitTunnel::uninstallDriver() {
+  auto scm_rights = SC_MANAGER_ALL_ACCESS;
+  auto serviceManager = OpenSCManager(NULL,  // local computer
+                                      NULL,  // servicesActive database
+                                      scm_rights);
+
+  auto servicehandle =
+      OpenService(serviceManager, DRIVER_SERVICE_NAME, GENERIC_READ);
+  auto result = DeleteService(servicehandle);
+  if (result) {
+    logger.debug() << "Split Tunnel Driver Removed";
+  }
+  return result;
+}'''
+UNINSTALL_DRIVER_NEW = '''bool WindowsSplitTunnel::uninstallDriver() {
+  SC_HANDLE serviceManager = OpenSCManager(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!serviceManager) {
+    const DWORD error = GetLastError();
+    logger.error() << "OpenSCManager failed while removing split tunnel driver:" << error;
+    return false;
+  }
+
+  SC_HANDLE servicehandle = OpenService(
+      serviceManager, DRIVER_SERVICE_NAME, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+  if (!servicehandle) {
+    const DWORD error = GetLastError();
+    CloseServiceHandle(serviceManager);
+    if (error == ERROR_SERVICE_DOES_NOT_EXIST) {
+      return true;
+    }
+    logger.error() << "OpenService failed while removing split tunnel driver:" << error;
+    return false;
+  }
+
+  SERVICE_STATUS status{};
+  if (!QueryServiceStatus(servicehandle, &status)) {
+    const DWORD error = GetLastError();
+    CloseServiceHandle(servicehandle);
+    CloseServiceHandle(serviceManager);
+    logger.error() << "QueryServiceStatus failed while removing split tunnel driver:" << error;
+    return false;
+  }
+
+  if (status.dwCurrentState == SERVICE_START_PENDING) {
+    const ULONGLONG startDeadline = GetTickCount64() + 10000;
+    while (status.dwCurrentState == SERVICE_START_PENDING && GetTickCount64() < startDeadline) {
+      Sleep(200);
+      if (!QueryServiceStatus(servicehandle, &status)) {
+        const DWORD error = GetLastError();
+        CloseServiceHandle(servicehandle);
+        CloseServiceHandle(serviceManager);
+        logger.error() << "QueryServiceStatus failed while waiting for split tunnel driver:" << error;
+        return false;
+      }
+    }
+  }
+
+  if (status.dwCurrentState != SERVICE_STOPPED && status.dwCurrentState != SERVICE_STOP_PENDING) {
+    if (!ControlService(servicehandle, SERVICE_CONTROL_STOP, &status)) {
+      const DWORD error = GetLastError();
+      if (error != ERROR_SERVICE_NOT_ACTIVE && error != ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
+        CloseServiceHandle(servicehandle);
+        CloseServiceHandle(serviceManager);
+        logger.error() << "ControlService STOP failed for split tunnel driver:" << error;
+        return false;
+      }
+    }
+  }
+
+  const ULONGLONG stopDeadline = GetTickCount64() + 10000;
+  while (status.dwCurrentState != SERVICE_STOPPED && GetTickCount64() < stopDeadline) {
+    Sleep(200);
+    if (!QueryServiceStatus(servicehandle, &status)) {
+      const DWORD error = GetLastError();
+      CloseServiceHandle(servicehandle);
+      CloseServiceHandle(serviceManager);
+      logger.error() << "QueryServiceStatus failed while stopping split tunnel driver:" << error;
+      return false;
+    }
+  }
+  if (status.dwCurrentState != SERVICE_STOPPED) {
+    CloseServiceHandle(servicehandle);
+    CloseServiceHandle(serviceManager);
+    logger.error() << "Timed out stopping split tunnel driver";
+    return false;
+  }
+
+  const BOOL deleted = DeleteService(servicehandle);
+  const DWORD deleteError = deleted ? ERROR_SUCCESS : GetLastError();
+  CloseServiceHandle(servicehandle);
+  CloseServiceHandle(serviceManager);
+  if (deleted || deleteError == ERROR_SERVICE_MARKED_FOR_DELETE ||
+      deleteError == ERROR_SERVICE_DOES_NOT_EXIST) {
+    logger.debug() << "Split Tunnel Driver Removed";
+    return true;
+  }
+  logger.error() << "DeleteService failed while removing split tunnel driver:" << deleteError;
+  return false;
+}'''
 LOCALSERVER_SIGNAL_OLD = '''#ifdef Q_OS_WIN
     // Signal handling for a proper shutdown.
     QObject::connect(qApp, &QCoreApplication::aboutToQuit,
@@ -123,8 +223,18 @@ def main(root):
     if local_crlf:
         local_text = local_text.replace("\n", "\r\n")
     localserver.write_bytes(local_text.encode("utf-8"))
-    git(root, "add", "--", PATH, LOCALSERVER_PATH)
-    expected = "\n".join(sorted([PATH, LOCALSERVER_PATH]))
+    split_tunnel = root / SPLIT_TUNNEL_PATH
+    driver_raw = split_tunnel.read_bytes()
+    driver_crlf = b"\r\n" in driver_raw
+    driver_text = driver_raw.decode("utf-8").replace("\r\n", "\n")
+    if driver_text.count(UNINSTALL_DRIVER_OLD) != 1:
+        raise RuntimeError("Unexpected split-tunnel uninstallDriver anchor")
+    driver_text = driver_text.replace(UNINSTALL_DRIVER_OLD, UNINSTALL_DRIVER_NEW)
+    if driver_crlf:
+        driver_text = driver_text.replace("\n", "\r\n")
+    split_tunnel.write_bytes(driver_text.encode("utf-8"))
+    git(root, "add", "--", PATH, LOCALSERVER_PATH, SPLIT_TUNNEL_PATH)
+    expected = "\n".join(sorted([PATH, LOCALSERVER_PATH, SPLIT_TUNNEL_PATH]))
     if git(root, "diff", "--cached", "--name-only") != expected:
         raise RuntimeError("Service patch scope mismatch")
     git(root, "diff", "--cached", "--check")
