@@ -84,7 +84,7 @@ try {
     $stopEnd=Get-Date
     $report.service_stopped=$true
     $report.service_snapshot_after_stop=Get-Snapshot
-    $report.scm_events=@(Get-ScmEvents $stopStart.AddSeconds(-2) $stopEnd.AddSeconds(3))
+    $report.scm_events=@(Get-ScmEvents ($stopStart.AddSeconds(-2)) ($stopEnd.AddSeconds(3)))
     $bad=@($report.scm_events|Where-Object {$_.id -in @(7031,7034)})
     $report.unexpected_termination_count=$bad.Count
     $report.no_unexpected_termination=($bad.Count -eq 0)

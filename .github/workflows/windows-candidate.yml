@@ -399,6 +399,11 @@ jobs:
           if(@($result.SelectNodes('//Incident[@type="fail"] | //Message[@type="skip"] | //Incident[@type="skip"]')).Count){throw 'IPC test contains a failure or skip'}
           Write-Host '64 explicit IPC regression rows PASS: four acknowledgements and 60 original routing cases.'
       - name: Compile client and service (no subscriber credentials)
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          cmake --build deploy/build --config Release -- /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Windows service graceful shutdown on the compiled binary
         if: needs.audit.outputs.compile == 'true'
         shell: pwsh
@@ -415,11 +420,6 @@ jobs:
           path: ${{ runner.temp }}/vopren-service-shutdown-report.json
           if-no-files-found: warn
           retention-days: 7
-        working-directory: candidate
-        shell: pwsh
-        run: |
-          cmake --build deploy/build --config Release -- /m
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run bulk import regression tests
         if: needs.audit.outputs.bulk == 'true'
         working-directory: candidate
