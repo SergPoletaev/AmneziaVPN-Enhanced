@@ -1,51 +1,44 @@
-# AmneziaVPN Enhanced
+# VoPreN
 
-Independent experimental source integration, based on AmneziaVPN 5.1.1.10. Not an official release.
+**VoPreN 1.0.0 Stable** is an independent Windows x64 VPN client based on the AmneziaVPN 5.1.1.10 codebase. It is not an official Amnezia product. Subscription services and server infrastructure remain the responsibility of their respective providers.
 
 ## Русский
 
-Цель — исправить раздельное туннелирование Windows в самом клиенте AmneziaVPN. ASM остаётся менеджером списков, не сетевым движком.
+VoPreN — независимый VPN-клиент для Windows x64 на основе AmneziaVPN. Версия 1.0.0 Stable фиксирует текущую функциональность проекта; новые экспериментальные сетевые механизмы в релиз не включены.
 
-- Основа: [5.1.1.10](https://github.com/amnezia-vpn/amnezia-client/releases/tag/5.1.1.10), точный SHA в manifest.json.
-- Кандидаты: [#3030](https://github.com/amnezia-vpn/amnezia-client/pull/3030), [#3379](https://github.com/amnezia-vpn/amnezia-client/pull/3379), [#3380](https://github.com/amnezia-vpn/amnezia-client/pull/3380). Авторы оригинальных изменений сохраняются через git cherry-pick -x.
-- prepare.py проверяет исходные ревизии, состав затронутых файлов и diff --check. При конфликте останавливается.
-- Windows CI компилирует экспериментальный кандидат без установки VPN. В режиме проверки не публикует установщик и не запускает сетевые службы. Параметры Premium не подменяются; совместимость не подтверждена.
-- Локальный патч исключает приостановку процесса Windows Connection Manager (wcmSvc), сохраняя пакетную обработку маршрутов. Производительность больших списков ещё не измерена. Доменные правила #3382/#3383 требуют отдельной интеграции.
-- Пройден CI [48667560142](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48667560142): клиент, служба и пять тестовых наборов, включая четыре доменных. Wildcard-зоны реализованы в экспериментальном режиме. Автообновление RU-баз и полный перенос функций ASM ещё не реализованы.
-- Режим `package` создаёт только неподписанный RC для чистой виртуальной машины с защитой от установки поверх существующего клиента. [Инструкция и ограничения](docs/windows-test-candidate.md). Не предназначен для рабочего ПК или Premium.
-- Этап 4: индексированный массовый импорт и замена списка одной операцией; добавлены тесты 1/10/50 тыс. записей. Режим `bulk-audit` проверяет изолированный код без полной Windows-сборки. [Базы RU и оставшиеся проверки](docs/bulk-and-ru-databases.md).
-- Этап 5: встроенная загрузка трёх RU-баз, проверка, локальный кэш, опциональное ежедневное обновление кэша и подтверждаемое добавление правил. Не удаляет пользовательские записи. [Ограничения и проверки](docs/ru-database-manager.md).
-- Этап 6: отдельный слой управляемых правил, синхронизация с сохранением ручных исключений, удаление управляемой базы и опциональное применение после отключения VPN. [Документация RC3 и Premium](docs/managed-ru-sync.md).
-- RC3 успешно собран: 8/8 Windows-наборов тестов. Отдельная [проверка жизненного цикла установщика](docs/installer-smoke.md) использует готовый артефакт без повторной компиляции.
-- RC4: исправления остановки службы Windows и отмены установки; после сборки автоматически выполняется отдельный runtime smoke без второй компиляции.
-- Оставшиеся работы объединены в два крупных блока: RC5 (сеть, Premium, UI, ASM и подготовка миграции) и выпуск 1.0.0 (проверка миграции, отката, безопасности и релиза). [Критерии допуска и план экономии CI](docs/release-gates.md).
-- RC5: уточнены статусы баз, безопасное применение отложенных обновлений, редактирование маршрутов при отключённом VPN, подготовлен локальный [сетевой диагностический сценарий](docs/rc5-functional-test.md).
-- RC5 прошёл 3/3 задания CI, включая системную проверку. [Расширенная проверка и локальный анализ резервных копий](docs/rc5-extended-validation.md) без пересборки.
-- RC6: сборка и полный системный gate пройдены. Реальные 1/10 тыс. маршрутов Windows через IPC добавлены за 0,171/1,747 с, удалены за 0,228/1,672 с; все маршруты проверены и удалены. [EXE для чистой VM](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48800996082/artifacts/16534897005), [отчёт](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48806383473/artifacts/16534109386). [Локальный помощник заключительных испытаний и переносимый экспорт для отката](stage13/README-RU.md). Реальный VPN-туннель, полная Premium-совместимость и миграция ещё не подтверждены.
-- RC7: [3/3 задания CI пройдены](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48818074254), включая 17/17 офлайн-проверок штатного механизма Premium/Free и полный системный gate. [Установщик только для чистой VM](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48818074254/artifacts/16544740332). Исправлена классификация подписок при пустых legacy API-параметрах. [Аудит интеграции Premium](docs/premium-integration-audit.md). Публичный профиль реального шлюза пока не найден, подключение по подписке не подтверждено.
-- Stage15: [Portable-диагностика Premium](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/blob/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage15/README-RU.md) без установки и доступа к службам рабочего VPN; локальное распознавание ключа, DNS/TCP, условный запрос account_info через libagw (код v1.0.8, официальный лицензионный коммит 81cbb66) при наличии доверенного PEM. Не заменяет полноценный VPN-клиент.
-- CI запускается вручную или явным изменением ci/build-request.txt; обычные коммиты сборку не запускают. Промежуточные отчёты выводятся в журналы без расходования квоты артефактов.
-- Никакого автоматического обновления установленной официальной программы. Стабильный релиз возможен только после проверки маршрутизации, Premium, LAN, Kill Switch и отката.
+### Возможности
+- Штатные протоколы клиента, включая VLESS/Xray и AmneziaWG/WireGuard.
+- Раздельная маршрутизация по доменам, wildcard-поддоменам, IP и CIDR для AmneziaWG/WireGuard: режим «только выбранные сайты через VPN» и режим «всё через VPN, кроме выбранных сайтов».
+- Раздельная маршрутизация приложений по исполняемым файлам.
+- Управление RU-базами доменных правил: загрузка, проверка, локальный кэш, предварительный просмотр и отдельный слой управляемых правил.
+- Необязательный экспериментальный ускоренный режим доменной маршрутизации для доменных списков AWG/WG; по умолчанию выключен.
 
-Лицензия оригинального проекта: GNU GPL v3. Полные исходники и оригинальные уведомления доступны в зафиксированной ревизии upstream.
+### Важные ограничения
+- Динамическая доменная и wildcard-маршрутизация на Windows поддерживается для AWG/WireGuard. Для VLESS/Xray эта функция намеренно недоступна; обычное подключение VLESS остаётся доступным. При попытке включить неподдерживаемую комбинацию клиент сообщает об ограничении, а не переключается молча на другой режим.
+- Движок доменной маршрутизации не поддерживает IPv6 назначения и удалённый ICMP/ping. Зашифрованный DNS, скрывающий имя домена, может мешать сопоставлению доменных правил. Правила приложений сопоставляют путь EXE, а не дочерние процессы.
+- Автоматическое обновление приложения отключено. Новые версии публикуются вручную в [GitHub Releases](https://github.com/SergPoletaev/VoPreN/releases).
+- Установщик не подписан кодовым сертификатом: Windows может показать предупреждение SmartScreen.
+- Установка рассчитана на чистую систему: установщик откажется работать поверх существующей установки AmneziaVPN/VoPreN/AmneziaWG. При проблеме приложение удаляется штатным деинсталлятором; автоматического отката на предыдущую версию нет.
+
+### Установка и исходный код
+Скачивайте Windows x64 установщик и контрольную сумму из [релиза v1.0.0](https://github.com/SergPoletaev/VoPreN/releases/tag/v1.0.0). Сверяйте SHA-256 перед запуском.
+
+Проект основан на AmneziaVPN 5.1.1.10; точная базовая ревизия зафиксирована в `manifest.json`. Сборка включает воспроизводимый патч исходников `source-changes.patch`, применяемый к этой базовой ревизии. Сохраняются уведомления и лицензия GNU GPL v3.
 
 ## English
 
-Experimental Windows split-tunneling source integration. The manifest pins upstream and six candidate commits. CI checks integration, attempts compilation and runs a targeted unit test. No production credentials or runtime VPN test. Package mode builds an unsigned clean-VM-only RC, not a production installer. Premium compatibility is unverified. Upstream license and attribution are retained.
+VoPreN 1.0.0 Stable is an independent Windows x64 VPN client based on AmneziaVPN 5.1.1.10, not an official Amnezia product. It retains the upstream client protocols, including ordinary VLESS/Xray and AmneziaWG/WireGuard. Dynamic domain, wildcard, IP and CIDR split routing is supported on Windows for AWG/WireGuard only; it is intentionally unavailable for VLESS/Xray, while ordinary VLESS connections remain available. Application split routing matches executable paths. The optional fast domain-routing trial is off by default and applies only to domain-only AWG/WG lists.
+
+The domain engine does not support IPv6 destinations or remote ICMP/ping; encrypted DNS that hides hostnames can prevent domain matching. App rules do not automatically cover child processes. Automatic application updates are disabled. The installer is unsigned and may trigger Windows SmartScreen. Install on a clean system only; existing AmneziaVPN/VoPreN/AmneziaWG installations are rejected. There is no automatic rollback. Releases and checksums are published on [GitHub Releases](https://github.com/SergPoletaev/VoPreN/releases). Licensed under GNU GPL v3; the exact upstream base is pinned in `manifest.json`.
 
 ## 简体中文
 
-本项目是基于 AmneziaVPN 5.1.1.10 的 Windows 分流实验性源码集成。清单固定上游版本和六个候选提交。CI 检查补丁并尝试编译和单元测试。仅在 package 模式下生成供干净虚拟机测试的未签名安装包，不修改已安装客户端，不保证 Premium 兼容性。保留上游许可证及作者署名。
+VoPreN 1.0.0 Stable 是基于 AmneziaVPN 5.1.1.10 的独立 Windows x64 VPN 客户端，并非 Amnezia 官方产品。保留普通 VLESS/Xray 和 AmneziaWG/WireGuard 协议。Windows 上的动态域名、通配符、IP 和 CIDR 分流仅支持 AWG/WireGuard；VLESS/Xray 不支持此动态域名功能，但普通 VLESS 连接仍可使用。应用分流按可执行文件路径匹配。可选的快速域名路由试验模式默认关闭，仅适用于纯域名 AWG/WG 规则。
+
+域名引擎不支持 IPv6 目标和远程 ICMP/ping；隐藏主机名的加密 DNS 可能影响域名匹配。应用规则不会自动覆盖子进程。应用自动更新已关闭。安装程序未进行代码签名，Windows 可能显示 SmartScreen 警告。仅建议在干净系统上安装；检测到现有 AmneziaVPN/VoPreN/AmneziaWG 安装时会拒绝继续。没有自动回滚功能。版本和校验和通过 [GitHub Releases](https://github.com/SergPoletaev/VoPreN/releases) 发布。许可证：GNU GPL v3。
 
 ## हिन्दी
 
-यह AmneziaVPN 5.1.1.10 पर आधारित Windows स्प्लिट टनलिंग के लिए प्रयोगात्मक स्रोत एकीकरण है। निश्चित कमिट और CI के माध्यम से पैच, संकलन तथा यूनिट परीक्षण की जाँच की जाती है। package मोड केवल स्वच्छ वर्चुअल मशीन के लिए अहस्ताक्षरित परीक्षण इंस्टॉलर बनाता है और Premium की संगतता सत्यापित नहीं है। मूल लाइसेंस और लेखकों का श्रेय सुरक्षित है।
+VoPreN 1.0.0 Stable, AmneziaVPN 5.1.1.10 पर आधारित एक स्वतंत्र Windows x64 VPN क्लाइंट है; यह Amnezia का आधिकारिक उत्पाद नहीं है। सामान्य VLESS/Xray और AmneziaWG/WireGuard प्रोटोकॉल उपलब्ध रहते हैं। Windows पर डायनेमिक डोमेन, वाइल्डकार्ड, IP और CIDR स्प्लिट रूटिंग केवल AWG/WireGuard के लिए उपलब्ध है; VLESS/Xray के लिए यह सुविधा जानबूझकर उपलब्ध नहीं है, लेकिन सामान्य VLESS कनेक्शन काम करते हैं। ऐप रूटिंग executable path से मेल खाती है। वैकल्पिक तेज़ डोमेन रूटिंग परीक्षण डिफ़ॉल्ट रूप से बंद है और केवल domain-only AWG/WG सूचियों पर लागू होता है।
 
-- RC8: локальная проверка `account_info` получила HTTP 200 (64 страны, 1577 мс). Кандидат использует штатный upstream transport и проверяемый публичный production-профиль из установленного релиза 5.1.1.10; ключ подписки не передаётся в CI. Полноценный клиент, резервные шлюзы и туннель ещё не проверены. Ограничение VM-only сохраняется.
-
-- Stage17: [переход на RC8 и обратная установка оригинальной AmneziaVPN](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/blob/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage17/README-RU.md) успешно проверены на отдельной Windows-машине GitHub в [run 48855770828](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/actions/runs/48855770828) без пересборки. Контрольная запись реестра сохранилась на всех этапах, оригинальный EXE и служба восстановлены. Реальная подписка, туннель и переход на рабочем ПК ещё не проверены; VM-only сохраняется.
-
-
-## Структура проекта и архив
-
-Актуальная структура и назначение каталогов: [docs/repository-map.md](docs/repository-map.md). Старые комплекты испытаний и переходов сохранены в [архивной ветке](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/archive/pre-cleanup-2026-12-12) и в неизменяемом снимке [b72974b](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a). Основная сборка, текущий откат RC11 → RC10 и диагностические инструменты сохранены. Устаревшие инструкции в исторических отчётах относятся к соответствующему снимку исходников.
+डोमेन इंजन IPv6 destinations या remote ICMP/ping का समर्थन नहीं करता; hostname छिपाने वाला encrypted DNS डोमेन मिलान रोक सकता है। ऐप नियम child processes को स्वतः शामिल नहीं करते। स्वचालित ऐप अपडेट बंद हैं। इंस्टॉलर unsigned है और Windows SmartScreen चेतावनी दिखा सकता है। केवल clean system पर इंस्टॉल करें; मौजूदा AmneziaVPN/VoPreN/AmneziaWG इंस्टॉलेशन मिलने पर इंस्टॉलर रुक जाएगा। स्वचालित rollback उपलब्ध नहीं है। रिलीज़ और checksum [GitHub Releases](https://github.com/SergPoletaev/VoPreN/releases) पर प्रकाशित होते हैं। लाइसेंस GNU GPL v3 है।
