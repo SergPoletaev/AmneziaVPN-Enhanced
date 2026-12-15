@@ -1,4 +1,4 @@
-name: RC18 exact artifact independent daemon and rollback verification
+name: RC18 exact artifact event and data verification
 on:
   push:
     branches: [main]

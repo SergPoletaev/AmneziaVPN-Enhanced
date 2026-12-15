@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$PeerExe,[Parameter(Mandatory)][string]$Serv
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'Disposable hosted runner only'}
 $expected=Join-Path $env:ProgramFiles 'VoPreN\AmneziaVPN-service.exe'
-$record=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'"
+$record=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'" -OperationTimeoutSec 10
 if($ServiceExe -ne $expected -or !$record -or $record.PathName.Trim('"') -ne $expected -or $record.State -ne 'Running'){throw 'Not exact installed RC17 service'}
 $name='AmneziaWGTunnel$AmneziaVPN'
 function Assert-Idle {
@@ -38,8 +38,8 @@ Assert-Idle
 $baseline=Snapshot
 $dir=Join-Path $env:RUNNER_TEMP ('vopren-daemon-cycle-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir|Out-Null
-$report=[ordered]@{schema=2;passed=$false;cycles=@();attempts=@();baseline_restored=$false;error=$null}
-$peer=$null;$pipe=$null;$writer=$null;$reader=$null;$failure=$null;$active=$false;$pending=$null
+$report=[ordered]@{schema=3;passed=$false;cycles=@();attempts=@();baseline_restored=$false;error=$null;failure_stage=$null}
+$peer=$null;$pipe=$null;$writer=$null;$reader=$null;$failure=$null;$active=$false;$pending=$null;$attempt=$null;$watchActivation=$null;$httpTask=$null;$http=$null
 try{
     $peer=Start-Process -FilePath $PeerExe -ArgumentList ('"'+$dir+'"') -PassThru -RedirectStandardOutput (Join-Path $dir 'peer.out') -RedirectStandardError (Join-Path $dir 'peer.err')
     $fixture=Join-Path $dir 'fixture.json'
@@ -71,53 +71,90 @@ try{
         Send-Message $writer $activation
         $ok=$false;$connected=$false
         $watchActivation=[Diagnostics.Stopwatch]::StartNew()
-        # Read one pending line at a time while checking the actual packet
-        # path. Previously HTTP failures hid a daemon rejection for 40s.
+        $report.failure_stage='activation'
         $pending=$reader.ReadLineAsync()
         $tunnelProcess=$null
         $lastObservation=-5000
-        while($watchActivation.ElapsedMilliseconds -lt 45000){
+        $lastAddress=$false
+        $httpTask=$null
+        $handler=[Net.Http.HttpClientHandler]::new()
+        $handler.UseProxy=$false
+        $handler.AllowAutoRedirect=$false
+        $http=[Net.Http.HttpClient]::new($handler)
+        $http.Timeout=[TimeSpan]::FromSeconds(2)
+        # Do not poll the Windows CIM/NetTCPIP providers during activation.
+        # In the preceding run one observation consumed the entire budget.
+        # Poll the existing pipe and local address table independently.
+        while($watchActivation.ElapsedMilliseconds -lt 60000){
             if($pending -and $pending.IsCompleted){
                 $line=$pending.GetAwaiter().GetResult()
+                $pending=$null
                 if(!$line){throw 'Daemon pipe closed during activation'}
                 $event=$line|ConvertFrom-Json
                 $attempt.events+=@{type=[string]$event.type;errorCode=$event.errorCode;elapsed_ms=$watchActivation.ElapsedMilliseconds}
                 if($event.type -in @('backendFailure','disconnected')){throw "Daemon activation rejected: $($event.type)"}
-                if($event.type -eq 'connected'){$connected=$true;$pending=$null}
+                if($event.type -eq 'connected'){$connected=$true}
                 else{$pending=$reader.ReadLineAsync()}
             }
-            $adapter=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue|Select-Object -First 1
-            $attempt.address_ready=([bool]$adapter -and $adapter.AddressState -eq 'Preferred')
-            $route=$null
-            if($attempt.address_ready){
-                $route=Find-NetRoute -RemoteIPAddress '10.253.72.2' -ErrorAction SilentlyContinue|Where-Object {$_.PSObject.Properties.Name -contains 'DestinationPrefix'}|Select-Object -First 1
-            }
-            $attempt.route_ready=($attempt.address_ready -and $route -and $route.InterfaceIndex -eq $adapter.InterfaceIndex)
-            if($watchActivation.ElapsedMilliseconds-$lastObservation -ge 3000){
-                $lastObservation=$watchActivation.ElapsedMilliseconds
-                $daemon=Get-CimInstance Win32_Service -Filter "Name='AmneziaVPN-service'" -ErrorAction SilentlyContinue
-                $tunnel=Get-CimInstance Win32_Service -Filter ('Name='''+$name+'''') -ErrorAction SilentlyContinue
-                $attempt.observations+=@{elapsed_ms=$lastObservation;daemon_state=$daemon.State;daemon_pid=$daemon.ProcessId;tunnel_state=$tunnel.State;tunnel_pid=$tunnel.ProcessId;address_ready=$attempt.address_ready;route_ready=$attempt.route_ready;peer_alive=(!$peer.HasExited)}
-                if(!$daemon -or $daemon.State -ne 'Running' -or $daemon.ProcessId -ne $record.ProcessId){throw 'Original daemon process changed during activation'}
-            }
-            if(!$tunnelProcess){
-                $svc=Get-CimInstance Win32_Service -Filter ('Name='''+$name+'''') -ErrorAction SilentlyContinue
-                if($svc -and $svc.ProcessId -gt 0){
-                    $candidateProcess=Get-Process -Id $svc.ProcessId -ErrorAction SilentlyContinue
-                    if($candidateProcess -and $candidateProcess.Path -eq $ServiceExe -and $candidateProcess.Id -ne $record.ProcessId){$tunnelProcess=$candidateProcess}
+            if($peer.HasExited){throw 'Local peer exited during activation'}
+            $daemonProcess=Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue
+            if(!$daemonProcess -or $daemonProcess.HasExited){throw 'Original daemon process exited during activation'}
+            $iface=$null
+            foreach($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+                if($nic.Name -ne 'AmneziaVPN' -or $nic.OperationalStatus -ne [Net.NetworkInformation.OperationalStatus]::Up){continue}
+                foreach($ip in $nic.GetIPProperties().UnicastAddresses){
+                    if($ip.Address.ToString() -eq '10.253.72.1' -and $ip.DuplicateAddressDetectionState -eq [Net.NetworkInformation.DuplicateAddressDetectionState]::Preferred){$iface=$nic;break}
                 }
+                if($iface){break}
             }
-            if(!$ok -and $attempt.route_ready){
-                $attempt.payload_attempts++
+            $attempt.address_ready=[bool]$iface
+            if($watchActivation.ElapsedMilliseconds-$lastObservation -ge 3000 -or $attempt.address_ready -ne $lastAddress){
+                $lastObservation=$watchActivation.ElapsedMilliseconds
+                $lastAddress=$attempt.address_ready
+                $attempt.observations+=@{elapsed_ms=$lastObservation;daemon_pid=$record.ProcessId;address_ready=$attempt.address_ready;connected_event=$connected;peer_alive=$true;http_pending=[bool]$httpTask}
+            }
+            # The fixture peer can only be reached over the local tunnel.
+            # Validate the selected route before any HTTP request, but
+            # defer the potentially slow provider call until the interface
+            # exists. Record the query's actual duration independently.
+            if($iface -and !$attempt.route_ready){
+                $report.failure_stage='route verification'
+                $routeWatch=[Diagnostics.Stopwatch]::StartNew()
+                $route=Find-NetRoute -RemoteIPAddress '10.253.72.2' -ErrorAction SilentlyContinue|Where-Object {$_.PSObject.Properties.Name -contains 'DestinationPrefix'}|Select-Object -First 1
+                $attempt.route_query_ms=$routeWatch.ElapsedMilliseconds
+                $index=$iface.GetIPProperties().GetIPv4Properties().Index
+                $attempt.route_ready=([bool]$route -and $route.InterfaceIndex -eq $index)
+                $report.failure_stage='activation'
+            }
+            if($httpTask -and $httpTask.IsCompleted){
                 try{
-                    $reply=Invoke-WebRequest -Uri 'http://10.253.72.2:18080/awg-proof' -TimeoutSec 2 -NoProxy
-                    if($reply.StatusCode -eq 200 -and $reply.Content -match '^AWG-PEER-OK 10\.253\.72\.1:'){$ok=$true;$attempt.payload=$true}
+                    $body=$httpTask.GetAwaiter().GetResult()
+                    if($body -match '^AWG-PEER-OK 10\.253\.72\.1:'){$ok=$true;$attempt.payload=$true}
                 }catch{$attempt.error=$_.Exception.GetType().Name}
+                $httpTask=$null
             }
-            if($ok -and $connected -and $tunnelProcess){break}
+            if(!$ok -and !$httpTask -and $attempt.route_ready -and $iface){
+                $attempt.payload_attempts++
+                $httpTask=$http.GetStringAsync('http://10.253.72.2:18080/awg-proof')
+            }
+            if($ok -and $connected -and $iface){break}
             Start-Sleep -Milliseconds 150
         }
-        if(!$ok -or !$connected -or !$tunnelProcess){throw 'Daemon AWG activation/data/process proof incomplete; see attempts'}
+        $attempt.activation_elapsed_ms=$watchActivation.ElapsedMilliseconds
+        $attempt.connected_event=$connected
+        $http.Dispose();$http=$null;$httpTask=$null
+        if(!$ok -or !$connected -or !$attempt.address_ready -or !$attempt.route_ready){throw 'Daemon AWG activation/data proof incomplete; see attempts'}
+        # Query SCM once, after the independent data and handshake gates.
+        # Do not let WMI polling starve or conceal the handshake evidence.
+        $report.failure_stage='tunnel process identity'
+        $query=@(& sc.exe queryex $name 2>&1)
+        $queryCode=$LASTEXITCODE
+        $match=[regex]::Match(($query -join "`n"),'(?m)^\s*PID\s*:\s*(\d+)\s*$')
+        if($queryCode -ne 0 -or !$match.Success){throw 'Cannot establish tunnel SCM process identity'}
+        $tunnelProcess=Get-Process -Id ([int]$match.Groups[1].Value) -ErrorAction Stop
+        if($tunnelProcess.Id -eq $record.ProcessId -or $tunnelProcess.Path -ne $ServiceExe){throw 'Unexpected tunnel process identity'}
+        $attempt.tunnel_pid=$tunnelProcess.Id
+        $report.failure_stage='deactivation'
         $attempt.error=$null
         $watch=[Diagnostics.Stopwatch]::StartNew()
         Send-Message $writer @{type='deactivate'}
@@ -134,11 +171,16 @@ try{
         $writer.Dispose();$reader.Dispose();$pipe.Dispose()
         $writer=$null;$reader=$null;$pipe=$null
     }
+    $report.failure_stage='final restoration'
     $report.baseline_restored=((Snapshot) -eq $baseline)
     $report.passed=($report.cycles.Count -eq 3 -and $report.baseline_restored)
     if(!$report.passed){throw 'Daemon cycle gate failed'}
-}catch{$failure=$_.Exception.Message;$report.error=$failure}
+    $report.failure_stage=$null
+}catch{$failure=$_.Exception.Message;$report.error=$failure;if($attempt -and $watchActivation){$attempt.failure_elapsed_ms=$watchActivation.ElapsedMilliseconds}}
 finally{
+    if($http){$http.Dispose()}
+    # Write failed observations before potentially slow cleanup.
+    $report|ConvertTo-Json -Depth 8|Set-Content (Join-Path $Evidence 'awg-daemon-reconnect.json') -Encoding utf8
     if($active -and $writer -and $pipe -and $pipe.IsConnected){
         try{
             Send-Message $writer @{type='deactivate'}
