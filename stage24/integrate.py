@@ -13,7 +13,7 @@ U="client/ui/controllers/ipSplitTunnelingUiController"
 R="client/core/repositories/secureAppSettingsRepository"
 S=Q+"PageSettingsSplitTunneling.qml"
 TS="client/translations/amneziavpn_ru_RU.ts"
-REPO="https://github.com/SergPoletaev/AmneziaVPN-Enhanced"
+REPO="https://github.com/SergPoletaev/VoPreN"
 
 def git(root,*args):
     return subprocess.check_output(["git",*args],cwd=root,text=True).strip()
