@@ -483,6 +483,12 @@ try {
         throw 'Installed binary remains after purge'
     }
     $report.no_installed_binaries_after_uninstall = $true
+    if ($CandidateVersion -eq 'rc18') {
+        $roots=@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+        $registered=@(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.UninstallString -and $_.UninstallString.IndexOf($maintenance,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        $report.uninstall_registry_absent=($registered.Count -eq 0)
+        if (!$report.uninstall_registry_absent) { throw 'VoPreN uninstall registry entry remains after purge' }
+    }
     # Service removal and process termination are asynchronous on Windows.
     # Give the original uninstall a bounded grace period; do not kill a
     # surviving process or convert a genuine uninstall failure into success.

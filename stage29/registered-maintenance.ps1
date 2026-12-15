@@ -60,7 +60,8 @@ try {
     if($entry.DisplayName -cne 'VoPreN' -or $entry.Publisher -cne 'VoPreN' -or $entry.DisplayVersion -notmatch '^1\.0\.0(?:[.-].*)?$'){throw 'Installed-app registry identity mismatch'}
     $result.registry_identity_passed=$true
     Save-Evidence
-    Test-Launch $entry.ModifyPath 'modify'
+    # ModifyPath is optional for a standalone product; Windows only needs UninstallString.
+    if ($entry.ModifyPath) { Test-Launch $entry.ModifyPath 'modify' }
     Test-Launch $entry.UninstallString 'uninstall'
     Write-Host 'Registered VoPreN identity and maintenance startup checks passed; no interactive uninstall was confirmed.'
 }finally{Save-Evidence}

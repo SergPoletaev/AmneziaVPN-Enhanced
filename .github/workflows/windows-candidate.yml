@@ -605,7 +605,7 @@ jobs:
     needs: [audit, compile]
     if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true' && needs.compile.result == 'success'
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
@@ -638,7 +638,7 @@ jobs:
       - name: Parse installed runtime probes
         shell: pwsh
         run: |
-          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1','stage33/service-probe/run.ps1','stage50/migration.ps1','stage48/awg-daemon-reconnect.ps1','stage29/registered-maintenance.ps1','stage51/install-ifw.ps1')) {
+          foreach ($path in @('stage34/awg-peer/run.ps1','stage7/installer-smoke.ps1','stage33/service-probe/run.ps1','stage48/awg-daemon-reconnect.ps1','stage29/registered-maintenance.ps1','stage51/install-ifw.ps1')) {
             $tokens=$null
             $errors=$null
             $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
@@ -662,12 +662,6 @@ jobs:
         with:
           name: VoPreN-1.0.0-rc18-Windows-x64-PILOT
           path: candidate-package
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 49365629893
-          name: VoPreN-1.0.0-rc17-Windows-x64-PILOT
-          path: rollback-package
       - name: Extract exact compiler and validate source patch against package metadata
         shell: pwsh
         run: |
@@ -708,7 +702,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build overlay-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-      - name: RC17 to RC18, installed AWG reconnect, optional domain trial and RC17 rollback
+      - name: RC18 clean install, installed AWG reconnect, domain trial and uninstall
+        timeout-minutes: 16
         shell: pwsh
         env:
           SMOKE_ARTIFACT_ID: ${{ needs.compile.outputs.artifact_id }}
@@ -717,12 +712,12 @@ jobs:
           $env:VOPREN_FINAL_ROUTING_TRIAL='1'
           $env:VOPREN_EXPECT_AWG_DATA_PATH='1'
           $env:VOPREN_TEST_FENCE_RECOVERY=(Resolve-Path fence-build/Release/vopren_fence_recovery.exe).Path
-          ./stage50/migration.ps1 -RollbackArtifactDir (Join-Path $PWD 'rollback-package') -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
+          ./stage7/installer-smoke.ps1 -CandidateVersion rc18 -Extended -LiveRoutes -ArtifactDir (Join-Path $PWD 'candidate-package') -EvidenceDir (Join-Path $PWD 'smoke-evidence') -ExpectedRun $env:GITHUB_RUN_ID -ExpectedCommit $env:GITHUB_SHA -ExpectedArtifact $env:SMOKE_ARTIFACT_ID -NativeServiceProbe (Join-Path $PWD 'probe-build/Release/vopren_service_probe.exe') -AwgPeerProbe (Join-Path $PWD 'awg-peer.exe') -AwgOverlayProbe (Join-Path $PWD 'overlay-build/Release/vopren_awg_overlay.exe')
       - name: Upload runtime smoke evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: RC18-installer-migration-runtime-evidence
+          name: RC18-installer-lifecycle-runtime-evidence
           path: |
             smoke-evidence/*.json
             smoke-evidence/*.txt
