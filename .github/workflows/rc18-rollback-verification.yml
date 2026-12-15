@@ -39,20 +39,20 @@ jobs:
           $awg = Join-Path $PWD 'awg-source'
           New-Item -ItemType Directory -Path $awg | Out-Null
           Get-ExactSource $awg 'https://github.com/amnezia-vpn/amneziawg-go.git' '1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11'
-      - name: Verify runner-provided pinned Go and Python toolchains
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Verify runner-provided Python 3.14
         timeout-minutes: 2
         shell: pwsh
         run: |
-          $go = (Get-Command go.exe -ErrorAction Stop).Source
-          $goVersion = (& $go version | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $goVersion -notmatch '\bgo1\.25\.\d+') { throw "Expected preinstalled Go 1.25.x; found: $goVersion" }
           $python = (& py -3.14 -c "import sys; print(sys.executable)" | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $python)) { throw "Expected preinstalled Python 3.14 via py launcher" }
           $pythonDir = Split-Path -Parent $python
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $pythonDir
           $pythonVersion = (& $python --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.14\.') { throw "Unexpected Python interpreter: $pythonVersion" }
-          Write-Host $goVersion
           Write-Host $pythonVersion
       - name: Validate isolated IO before installation
         shell: pwsh
