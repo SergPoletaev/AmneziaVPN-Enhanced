@@ -1,2 +1,2 @@
 mode=windows
-request=2026-12-15-service-stop-regression-validator-fix
+request=2026-12-15-service-stop-runtime-install-fix
