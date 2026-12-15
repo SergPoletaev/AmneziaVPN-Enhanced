@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$ServiceExe,
       [string]$OverlayProbe='')
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced') {throw 'Disposable hosted Windows runner only'}
+    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN') {throw 'Disposable hosted Windows runner only'}
 $ServiceExe=(Resolve-Path -LiteralPath $ServiceExe).Path
 $PeerExe=(Resolve-Path -LiteralPath $PeerExe).Path
 $installed=@((Join-Path $env:ProgramFiles 'AmneziaVPN\AmneziaVPN-service.exe'),(Join-Path $env:ProgramFiles 'VoPreN\AmneziaVPN-service.exe'))
