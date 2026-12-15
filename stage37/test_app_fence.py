@@ -260,7 +260,7 @@ if __name__=="__main__":
         self_test()
     elif (len(sys.argv)==4 and os.environ.get("GITHUB_ACTIONS")=="true"
           and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("RUNNER_OS")=="Windows"
-          and os.environ.get("GITHUB_REPOSITORY")=="SergPoletaev/AmneziaVPN-Enhanced"):
+          and os.environ.get("GITHUB_REPOSITORY")=="SergPoletaev/VoPreN"):
         sys.exit(run(str(Path(sys.argv[1]).resolve()),str(Path(sys.argv[2]).resolve()),sys.argv[3]))
     else:
         raise SystemExit("Disposable hosted Windows only")
