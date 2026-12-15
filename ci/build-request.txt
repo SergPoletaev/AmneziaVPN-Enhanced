@@ -1,2 +1,2 @@
-mode=package
-request=2026-12-15-rc18-verified-ifw-tool-selection
+mode=windows
+request=2026-12-15-service-stop-regression
