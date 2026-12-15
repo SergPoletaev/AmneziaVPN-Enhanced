@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Benchmark-Core.ps1')
 if($SelfTest){
-    if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'CI self-test only'}
+    if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN'){throw 'CI self-test only'}
     $sample=Summarize-Timing @([pscustomobject]@{duration_ms=10},[pscustomobject]@{duration_ms=30},[pscustomobject]@{duration_ms=$null}) 'duration_ms'
     if($sample.samples -ne 2 -or $sample.median_ms -ne 20 -or $sample.max_ms -ne 30){throw 'Timing summary invalid'}
     if($null -ne (Get-TimingField @{dnsStart=-1;dnsEnd=-1} 'dnsStart' 'dnsEnd')){throw 'Unavailable DNS reported as zero'}
