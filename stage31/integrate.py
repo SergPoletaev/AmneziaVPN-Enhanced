@@ -45,7 +45,7 @@ def main(root):
                 text: qsTr("Report a VoPreN problem")
                 subtitle: qsTr("Installation, interface, routing and client errors. Never publish keys or private diagnostics.")
                 trailingIconSource: "qrc:/images/controls/external-link.svg"
-                onClicked: Qt.openUrlExternally("https://github.com/SergPoletaev/AmneziaVPN-Enhanced/issues")
+                onClicked: Qt.openUrlExternally("https://github.com/SergPoletaev/VoPreN/issues")
             }
             BodyTextType {
                 Layout.fillWidth: true
