@@ -1,2 +1,2 @@
-mode=package
-request=2026-12-16-rc19-qt-test-gate-additive-fix
+mode=audit
+request=2026-12-16-check-awg-archive-checkout-cleanup
