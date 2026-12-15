@@ -1,2 +1,2 @@
-mode=windows
-request=2026-12-15-driver-cleanup-settle-check
+mode=package
+request=2026-12-15-rc19-installer-lifecycle-fix
