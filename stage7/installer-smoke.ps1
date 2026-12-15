@@ -351,7 +351,7 @@ try {
         (Get-TestService $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         $stopEnded = Get-Date
         $report.service_after_stop = Get-ServiceSnapshot
-        $report.service_stop_events = @(Get-ServiceControlEvents $stopStarted.AddSeconds(-2) $stopEnded.AddSeconds(2))
+        $report.service_stop_events = @(Get-ServiceControlEvents ($stopStarted.AddSeconds(-2)) ($stopEnded.AddSeconds(2)))
         $report.service_stop_unexpected_termination = @($report.service_stop_events | Where-Object { $_.id -in @(7031,7034) }).Count -gt 0
         $report.service_stop_clean = (!$report.service_stop_unexpected_termination -and $report.service_after_stop -and
             $report.service_after_stop.win32_exit_code -eq 0 -and $report.service_after_stop.service_specific_exit_code -eq 0)
@@ -610,7 +610,7 @@ try {
         $since = $testStarted
         $systemEvents = @(Get-ServiceControlEvents $since (Get-Date))
         $applicationFaults = @(Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$since;Id=@(1000,1001,1026)} -MaxEvents 100 -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match 'AmneziaVPN-service\.exe' } |
+            Where-Object { $_.Message -match 'AmneziaVPN-service(?:\.exe)?' } |
             ForEach-Object { [ordered]@{time_utc=$_.TimeCreated.ToUniversalTime().ToString('o');id=$_.Id;provider=$_.ProviderName;record_id=$_.RecordId;message=$_.Message;xml=$_.ToXml()} })
         $diagnostics = [ordered]@{
             current_service = Get-ServiceSnapshot
