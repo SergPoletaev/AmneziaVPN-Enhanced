@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$RollbackArtifactDir,[Parameter(Mandatory)][
       [Parameter(Mandatory)][string]$AwgOverlayProbe)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'Disposable GitHub-hosted Windows runner only'}
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN'){throw 'Disposable GitHub-hosted Windows runner only'}
 $admin=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if(!$admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Administrator required on CI runner'}
 $rollback=(Resolve-Path -LiteralPath $RollbackArtifactDir).Path
