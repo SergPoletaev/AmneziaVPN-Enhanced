@@ -1,2 +1,2 @@
 mode=windows
-request=2026-12-15-service-stop-installed-root-path
+request=2026-12-15-split-tunnel-driver-cleanup
