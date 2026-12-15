@@ -19,15 +19,26 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: amnezia-vpn/amneziawg-go
-          ref: 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
-          path: awg-source
-          persist-credentials: false
+      - name: Fetch exact public source revisions without post-job checkout hooks
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $env:GIT_TERMINAL_PROMPT='0'
+          function Invoke-Git {
+            & git @args
+            if ($LASTEXITCODE -ne 0) { throw "Git command failed: $LASTEXITCODE" }
+          }
+          function Get-ExactSource([string]$directory,[string]$url,[string]$revision) {
+            Invoke-Git -C $directory init -q
+            Invoke-Git -C $directory -c core.autocrlf=false fetch --no-tags --depth=1 $url $revision
+            Invoke-Git -C $directory -c core.autocrlf=false checkout --detach FETCH_HEAD
+            $actual = (& git -C $directory rev-parse HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne $revision) { throw "Unexpected checked out revision: $actual" }
+          }
+          Get-ExactSource $PWD.Path "https://github.com/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          $awg = Join-Path $PWD 'awg-source'
+          New-Item -ItemType Directory -Path $awg | Out-Null
+          Get-ExactSource $awg 'https://github.com/amnezia-vpn/amneziawg-go.git' '1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11'
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
@@ -117,6 +128,8 @@ jobs:
         timeout-minutes: 16
         shell: pwsh
         run: |
+          $installer=Join-Path $PWD 'candidate-package/VoPreN_1.0.0-rc18_WINDOWS-X64_PILOT.exe'
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -cne '65a930687e26c5f67597fe78e5ba252ed8d351b4e98fff0a27c8e31848a27627') { throw 'Previously tested exact RC18 installer SHA256 mismatch' }
           $env:VOPREN_TEST_SERVICE_CRASH='0'
           $env:VOPREN_FINAL_ROUTING_TRIAL='1'
           $env:VOPREN_EXPECT_AWG_DATA_PATH='1'
