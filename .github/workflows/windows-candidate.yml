@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: enhanced-windows-candidate
+  group: vopren-stable-release
   cancel-in-progress: false
 jobs:
   audit:
