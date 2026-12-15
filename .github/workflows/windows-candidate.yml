@@ -408,7 +408,11 @@ jobs:
           $tokens=$null;$errors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'stage8/test-shutdown.ps1'),[ref]$tokens,[ref]$errors)
           if($errors.Count){throw ($errors|Out-String)}
-          ./stage8/test-shutdown.ps1 -BuildRoot (Join-Path $PWD 'candidate/deploy/build')
+          $prefix=Join-Path $env:RUNNER_TEMP 'vopren-service-shutdown-prefix'
+          if(Test-Path -LiteralPath $prefix){Remove-Item -LiteralPath $prefix -Recurse -Force}
+          cmake --install (Join-Path $PWD 'candidate/deploy/build') --config Release --prefix $prefix
+          if($LASTEXITCODE -ne 0){throw 'CMake runtime install for service STOP probe failed'}
+          ./stage8/test-shutdown.ps1 -BuildRoot $prefix
       - name: Upload Windows service shutdown evidence
         if: always() && needs.audit.outputs.compile == 'true'
         uses: actions/upload-artifact@v7
