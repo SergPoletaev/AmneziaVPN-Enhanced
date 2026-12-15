@@ -10,7 +10,7 @@ import sys
 import zlib
 import xml.etree.ElementTree as ET
 
-REPOSITORY = "https://github.com/SergPoletaev/AmneziaVPN-Enhanced"
+REPOSITORY = "https://github.com/SergPoletaev/VoPreN"
 UPSTREAM = "https://github.com/amnezia-vpn/amnezia-client"
 QML = "client/ui/qml/"
 ABOUT = QML + "Pages2/PageSettingsAbout.qml"
