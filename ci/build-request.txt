@@ -1,2 +1,2 @@
 mode=windows
-request=2026-12-15-service-stop-regression
+request=2026-12-15-service-stop-regression-validator-fix
