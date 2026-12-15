@@ -108,8 +108,13 @@ try {
     } while([DateTime]::UtcNow -lt $processDeadline)
     $processRecord=Get-CimInstance Win32_Process -Filter "ProcessId=$($report.service_pid_before_stop)" -ErrorAction SilentlyContinue
     $report.process_absent=(!$processRecord -or $processRecord.ExecutablePath -ne $exe.FullName)
-    $null=& sc.exe query 'AmneziaVPNSplitTunnel' 2>&1
-    $driverQueryCode=$LASTEXITCODE
+    $driverDeadline=[DateTime]::UtcNow.AddSeconds(12)
+    do {
+        $null=& sc.exe query 'AmneziaVPNSplitTunnel' 2>&1
+        $driverQueryCode=$LASTEXITCODE
+        if($driverQueryCode -eq 1060){break}
+        Start-Sleep -Milliseconds 250
+    } while([DateTime]::UtcNow -lt $driverDeadline)
     $report.split_tunnel_driver_absent=($driverQueryCode -eq 1060)
     $app=@(Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started;Id=@(1000,1001,1026)} -MaxEvents 100 -ErrorAction SilentlyContinue |
         Where-Object {$_.Message -match 'AmneziaVPN-service\.exe'} |
