@@ -65,10 +65,15 @@ try {
     if(Get-Service -Name $service -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AmneziaVPN-service'}
     if(Get-Service -Name 'AmneziaWGTunnel$AmneziaVPN' -ErrorAction SilentlyContinue){throw 'Unexpected pre-existing AWG tunnel service'}
     $root=(Resolve-Path -LiteralPath $BuildRoot).Path
-    $matches=@(Get-ChildItem -LiteralPath $root -Filter 'AmneziaVPN-service.exe' -File -Recurse -ErrorAction Stop |
-        Where-Object {$_.DirectoryName.EndsWith([IO.Path]::Combine('service','server','Release'),[StringComparison]::OrdinalIgnoreCase)})
-    if($matches.Count -ne 1){throw "Expected one Release service binary, found $($matches.Count)"}
-    $exe=$matches[0]
+    $installedExe=Join-Path $root 'bin/AmneziaVPN-service.exe'
+    if(Test-Path -LiteralPath $installedExe){
+        $exe=Get-Item -LiteralPath $installedExe
+    } else {
+        $matches=@(Get-ChildItem -LiteralPath $root -Filter 'AmneziaVPN-service.exe' -File -Recurse -ErrorAction Stop |
+            Where-Object {$_.DirectoryName.EndsWith([IO.Path]::Combine('service','server','Release'),[StringComparison]::OrdinalIgnoreCase)})
+        if($matches.Count -ne 1){throw "Expected one installed bin or Release service binary, found $($matches.Count)"}
+        $exe=$matches[0]
+    }
     $report.service_exe=$exe.FullName
     $bin='"'+$exe.FullName+'"'
     $create=@(& sc.exe create $service 'binPath=' $bin 'start=' 'demand' 'obj=' 'LocalSystem' 'depend=' 'BFE/nsi' 2>&1)
