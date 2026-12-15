@@ -36,7 +36,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=[Windows.Forms.Form]::new()
-$form.Text='VoPreN Routing Benchmark 5 — RC19 / RC18 / RC17'
+$form.Text='VoPreN Routing Benchmark 5 — RC15 / RC16 / RC17'
 $form.ClientSize=[Drawing.Size]::new(760,790)
 $form.StartPosition='CenterScreen'
 $form.Font=[Drawing.Font]::new('Segoe UI',10)
@@ -54,7 +54,7 @@ $sites=[Windows.Forms.CheckedListBox]::new();$sites.CheckOnClick=$true;$sites.Se
 $urls=@('https://ya.ru/','https://www.ozon.ru/','https://www.avito.ru/','https://www.gosuslugi.ru/','https://www.sberbank.ru/','https://vk.com/','https://vk.ru/','https://www.wildberries.ru/','https://mail.ru/','https://rutube.ru/','https://github.com/','https://www.youtube.com/','https://chatgpt.com/')
 foreach($url in $urls){[void]$sites.Items.Add($url,$true)}
 [void](Label 'Версия VoPreN (укажите вручную)' 16 380 330 24)
-$version=Combo @('RC19','RC18','RC17','RC16','RC15','RC14','RC11','Другая / оригинальная') 16 406 410
+$version=Combo @('RC18','RC17','RC16','RC15','RC14','RC11','Другая / оригинальная') 16 406 410
 [void](Label 'Повторов на сайт' 446 380 298 24)
 $repeat=Combo @('1','2','3') 446 406 298
 [void](Label 'Маршрутизация (отметка оператора)' 16 443 728 24)
