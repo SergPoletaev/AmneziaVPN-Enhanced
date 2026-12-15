@@ -16,6 +16,7 @@ on:
           - domain
           - package
           - rc17-validation
+          - smoke-source-check
         default: audit
         required: true
 permissions:
@@ -32,6 +33,7 @@ jobs:
       bulk: ${{ steps.mode.outputs.bulk }}
       compile: ${{ steps.mode.outputs.compile }}
       validation_only: ${{ steps.mode.outputs.validation_only }}
+      source_check: ${{ steps.mode.outputs.source_check }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -51,8 +53,10 @@ jobs:
           bulk=false
           compile=false
           validation_only=false
+          source_check=false
           case "$REQUEST_MODE" in
             audit) ;;
+            smoke-source-check) source_check=true ;;
             bulk-audit) domain=true; bulk=true ;;
             windows) compile=true; bulk=true ;;
             domain) domain=true; bulk=true; compile=true ;;
@@ -65,6 +69,7 @@ jobs:
           echo "bulk=$bulk" >> "$GITHUB_OUTPUT"
           echo "compile=$compile" >> "$GITHUB_OUTPUT"
           echo "validation_only=$validation_only" >> "$GITHUB_OUTPUT"
+          echo "source_check=$source_check" >> "$GITHUB_OUTPUT"
       - name: Check script and manifest
         run: |
           python3 -m py_compile prepare.py stage2/integrate.py stage3/prepare_package.py stage4/integrate.py stage5/integrate.py stage6/integrate.py stage8/integrate.py stage9/harden_installer.py stage12/integrate.py stage14/integrate.py stage19/integrate_palette.py stage21/integrate_brand.py stage22/integrate.py stage24/integrate.py stage24/inventory.py stage26/integrate.py stage26/inventory.py stage31/integrate.py stage33/integrate.py stage43/integrate.py stage45/integrate.py stage48/integrate.py stage50/integrate.py stage52/integrate.py diagnostics/integrate.py
@@ -126,6 +131,66 @@ jobs:
           node --check stage31/browser/popup.mjs
           python3 stage24/inventory.py candidate > rc13-inventory.txt
           python3 stage26/inventory.py candidate > brand-full-tree.json
+  smoke-source-check:
+    name: Verify RC19 smoke source acquisition
+    needs: audit
+    if: needs.audit.outputs.source_check == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Fetch exact workflow source without checkout cleanup hook
+        shell: pwsh
+        run: |
+          git init .
+          if ($LASTEXITCODE -ne 0) { throw 'Git initialization failed' }
+          git config core.longpaths true
+          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote setup failed' }
+          git fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Fetch of the exact workflow commit failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Checkout of the exact workflow commit failed' }
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) {
+            throw "Workflow source mismatch: expected $env:GITHUB_SHA, got $actual"
+          }
+      - name: Download pinned AWG source snapshot
+        shell: pwsh
+        run: |
+          $commit = '1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11'
+          $archive = Join-Path $env:RUNNER_TEMP "amneziawg-go-$commit.zip"
+          $extract = Join-Path $env:RUNNER_TEMP 'amneziawg-go-unpacked'
+          $destination = Join-Path $PWD 'awg-source'
+          Invoke-WebRequest -Uri "https://codeload.github.com/amnezia-vpn/amneziawg-go/zip/$commit" -OutFile $archive
+          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Pinned AWG source archive was not downloaded' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+          if (!$source -or !(Test-Path -LiteralPath (Join-Path $source.FullName 'go.mod'))) {
+            throw 'Pinned AWG archive does not contain the expected Go module'
+          }
+          Move-Item -LiteralPath $source.FullName -Destination $destination
+          if (!(Test-Path -LiteralPath (Join-Path $destination 'go.mod'))) {
+            throw 'Pinned AWG Go module extraction failed'
+          }
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Build isolated pinned AWG peer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory awg-source/cmd/vopren-fixture | Out-Null
+          Copy-Item stage34/awg-peer/*.go awg-source/cmd/vopren-fixture/
+          Push-Location awg-source
+          try {
+            go build -mod=readonly -o ../awg-peer.exe ./cmd/vopren-fixture
+            if ($LASTEXITCODE -ne 0) { throw 'AWG peer build failed' }
+          } finally { Pop-Location }
+          if (!(Test-Path -LiteralPath awg-peer.exe -PathType Leaf)) {
+            throw 'AWG peer executable was not produced'
+          }
   compile:
     needs: audit
     if: needs.audit.outputs.compile == 'true'
