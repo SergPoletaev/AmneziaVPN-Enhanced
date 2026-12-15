@@ -1,2 +1,2 @@
-mode=audit
-request=2026-12-16-check-awg-archive-checkout-cleanup
+mode=smoke-source-check
+request=2026-12-16-validate-smoke-source-acquisition
