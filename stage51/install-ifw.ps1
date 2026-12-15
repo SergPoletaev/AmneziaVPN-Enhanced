@@ -21,9 +21,17 @@ if($tools.Count -ne 1){throw 'Expected one IFW binarycreator'}
 $ifw=$tools[0].Directory.Parent.FullName
 $baseExe=Join-Path $tools[0].Directory.FullName 'installerbase.exe'
 if(!(Test-Path -LiteralPath $baseExe -PathType Leaf)){throw 'Missing installerbase'}
-$reported=(& $tools[0].FullName --version 2>&1 | Out-String).Trim()
-if($LASTEXITCODE -ne 0 -or $reported -notmatch '4\.11\.1'){throw "Unexpected binarycreator version: $reported"}
-Write-Host "IFW package=$version binarycreator=$reported"
+# binarycreator has no --version switch. CMake's CPackIFW module
+# queries installerbase instead. The pinned official archive SHA256 is
+# authoritative; record PE version information without assuming its format.
+$binaryVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo($tools[0].FullName)
+$baseVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo($baseExe)
+Write-Host "Verified official IFW package=$version"
+Write-Host "binarycreator FileVersion=$($binaryVersion.FileVersion) ProductVersion=$($binaryVersion.ProductVersion)"
+Write-Host "installerbase FileVersion=$($baseVersion.FileVersion) ProductVersion=$($baseVersion.ProductVersion)"
+# Use exact verified executables rather than discovery from PATH.
+"VOPREN_IFW_BINARYCREATOR=$($tools[0].FullName)"|Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+"VOPREN_IFW_INSTALLERBASE=$baseExe"|Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 "VOPREN_IFW_ROOT=$ifw"|Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 "VOPREN_IFW_VERSION=$version"|Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 "VOPREN_IFW_ARCHIVE_SHA256=$((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant())"|Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

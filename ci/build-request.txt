@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-15-rc18-consolidated-installation-awg-data-path-and-complete-diagnostics
+request=2026-12-15-rc18-verified-ifw-tool-selection

@@ -516,7 +516,8 @@ jobs:
           $ifw = $env:VOPREN_IFW_ROOT
           if(!$ifw -or $env:VOPREN_IFW_VERSION -cne '4.11.1-0-202612021339' -or !(Test-Path -LiteralPath (Join-Path $ifw 'bin/binarycreator.exe'))){throw 'Modern IFW unavailable; no fallback to 4.7'}
           $name = 'VoPreN_1.0.0-rc18_WINDOWS-X64_PILOT'
-          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC18 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN"
+          if(!(Test-Path -LiteralPath $env:VOPREN_IFW_BINARYCREATOR -PathType Leaf) -or !(Test-Path -LiteralPath $env:VOPREN_IFW_INSTALLERBASE -PathType Leaf)){throw 'Verified IFW tools missing'}
+          cpack --config deploy/build/CPackConfig.cmake -G IFW -C Release -B deploy/build -D "QTIFWDIR=$ifw" -D "CPACK_PACKAGE_FILE_NAME=$name" -D "CPACK_IFW_PACKAGE_TITLE=VoPreN RC18 - CONTROLLED PILOT" -D "CPACK_IFW_TARGET_DIRECTORY=@ApplicationsDir@/VoPreN" -D "CPACK_IFW_BINARYCREATOR_EXECUTABLE=$env:VOPREN_IFW_BINARYCREATOR" -D "CPACK_IFW_INSTALLERBASE_EXECUTABLE=$env:VOPREN_IFW_INSTALLERBASE" -D "CPACK_IFW_FRAMEWORK_VERSION_FORCED=4.11.1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item -LiteralPath "deploy/build/$name.exe" -ErrorAction Stop
           if ($exe.Length -lt 1MB) { throw 'Installer is unexpectedly small' }
