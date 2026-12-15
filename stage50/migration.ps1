@@ -109,6 +109,33 @@ function Close-TestClient {
 function Test-Marker {
     (Get-ItemProperty -LiteralPath $reg -Name $marker -ErrorAction SilentlyContinue).$marker -ceq $token
 }
+function Save-GeneratedAwgLogResidue {
+    # This function is reached only on a disposable hosted runner, after
+    # the initial Assert-Clean and the installed candidate purge.
+    # The upstream WindowsCommons log path is AmneziaWG/Data/log.bin.
+    # Preserve the directory outside Program Files; never delete its data.
+    # If the inventory differs, fail closed and leave it untouched.
+    $s=Save-CleanSnapshot 'post-purge-residue'
+    if($s.clean){return}
+    $legacy=Join-Path $env:ProgramFiles 'AmneziaWG'
+    if($s.services.Count -or $s.processes.Count -or $s.paths.Count -ne 1 -or $s.paths[0].path -ne $legacy){return}
+    if(!$report.original_removed -or !$report.original_sha256_verified -or !$report.candidate_sha256_verified){return}
+    $data=Join-Path $legacy 'Data'
+    $rootItem=Get-Item -LiteralPath $legacy -Force
+    $dataItem=Get-Item -LiteralPath $data -Force
+    if(!$rootItem.PSIsContainer -or !$dataItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){return}
+    $rootEntries=@(Get-ChildItem -LiteralPath $legacy -Force)
+    if($rootEntries.Count -ne 1 -or $rootEntries[0].Name -cne 'Data'){return}
+    $entries=@(Get-ChildItem -LiteralPath $data -Force)
+    if($entries.Count -gt 1 -or ($entries.Count -eq 1 -and ($entries[0].Name -cne 'log.bin' -or $entries[0].PSIsContainer -or ($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint)))){return}
+    $snapshot=Save-CleanSnapshot 'before-log-preservation'
+    if($snapshot.services.Count -or $snapshot.processes.Count -or $snapshot.paths.Count -ne 1 -or $snapshot.paths[0].path -ne $legacy){return}
+    $archive=Join-Path $env:RUNNER_TEMP ('vopren-generated-awg-log-'+[guid]::NewGuid().ToString('N'))
+    if(Test-Path -LiteralPath $archive){throw 'Unexpected residue archive collision'}
+    Move-Item -LiteralPath $legacy -Destination $archive -ErrorAction Stop
+    $report.generated_awg_log_preserved=$true
+    Write-Host 'Preserved only the isolated runner-generated AWG log residue; no user files removed or installer guard bypassed.'
+}
 function Install-RC17([string]$label){
     Assert-Clean "$label-before"
     try {
@@ -167,6 +194,7 @@ try{
     if(!$report.marker_after_original_removal){throw 'Synthetic registry setting lost during RC17 removal'}
     & (Join-Path $PSScriptRoot '../stage7/installer-smoke.ps1') -ArtifactDir $artifact -EvidenceDir (Join-Path $evidence 'enhanced-smoke') -ExpectedRun $ExpectedRun -ExpectedCommit $ExpectedCommit -ExpectedArtifact $ExpectedArtifact -CandidateVersion rc18 -Extended -LiveRoutes -MigrationMarkerToken $token -NativeServiceProbe $NativeServiceProbe -AwgPeerProbe $AwgPeerProbe -AwgOverlayProbe $AwgOverlayProbe
     $report.enhanced_lifecycle_passed=$true
+    Save-GeneratedAwgLogResidue
     Assert-Clean 'after-rc18-purge'
     $report.marker_after_enhanced=Test-Marker
     Save-Evidence
@@ -176,6 +204,9 @@ try{
 }finally{
     if($report.original_removed){
         try{
+            # If a runtime gate failed, still preserve only the known
+            # generated log residue after the candidate's clean removal.
+            Save-GeneratedAwgLogResidue
             Assert-Clean
             Install-RC17 'rc17-rollback'
             $report.rc17_reinstalled=$true

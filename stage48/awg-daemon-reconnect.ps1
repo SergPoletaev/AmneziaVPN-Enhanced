@@ -38,8 +38,8 @@ Assert-Idle
 $baseline=Snapshot
 $dir=Join-Path $env:RUNNER_TEMP ('vopren-daemon-cycle-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir|Out-Null
-$report=[ordered]@{schema=1;passed=$false;cycles=@();baseline_restored=$false;error=$null}
-$peer=$null;$pipe=$null;$writer=$null;$reader=$null;$failure=$null;$active=$false
+$report=[ordered]@{schema=2;passed=$false;cycles=@();attempts=@();baseline_restored=$false;error=$null}
+$peer=$null;$pipe=$null;$writer=$null;$reader=$null;$failure=$null;$active=$false;$pending=$null
 try{
     $peer=Start-Process -FilePath $PeerExe -ArgumentList ('"'+$dir+'"') -PassThru -RedirectStandardOutput (Join-Path $dir 'peer.out') -RedirectStandardError (Join-Path $dir 'peer.err')
     $fixture=Join-Path $dir 'fixture.json'
@@ -66,22 +66,57 @@ try{
         $status=Read-Message $reader 5000
         if($status.type -ne 'status' -or $status.connected -ne $false){throw 'Initial daemon state not idle'}
         $active=$true
+        $attempt=[ordered]@{cycle=$cycle;events=@();address_ready=$false;route_ready=$false;payload_attempts=0;payload=$false;process_exit_ms=$null;error=$null}
+        $report.attempts+= $attempt
         Send-Message $writer $activation
-        $ok=$false
-        for($j=0;$j -lt 20;$j++){
-            try{
-                $reply=Invoke-WebRequest -Uri 'http://10.253.72.2:18080/awg-proof' -TimeoutSec 2 -NoProxy
-                if($reply.StatusCode -eq 200 -and $reply.Content -match '^AWG-PEER-OK 10\.253\.72\.1:'){$ok=$true;break}
-            }catch{}
-            Start-Sleep -Milliseconds 100
+        $ok=$false;$connected=$false
+        $watchActivation=[Diagnostics.Stopwatch]::StartNew()
+        # Read one pending line at a time while checking the actual packet
+        # path. Previously HTTP failures hid a daemon rejection for 40s.
+        $pending=$reader.ReadLineAsync()
+        $tunnelProcess=$null
+        while($watchActivation.ElapsedMilliseconds -lt 45000){
+            if($pending -and $pending.IsCompleted){
+                $line=$pending.GetAwaiter().GetResult()
+                if(!$line){throw 'Daemon pipe closed during activation'}
+                $event=$line|ConvertFrom-Json
+                $attempt.events+=@{type=[string]$event.type;errorCode=$event.errorCode;elapsed_ms=$watchActivation.ElapsedMilliseconds}
+                if($event.type -in @('backendFailure','disconnected')){throw "Daemon activation rejected: $($event.type)"}
+                if($event.type -eq 'connected'){$connected=$true;$pending=$null}
+                else{$pending=$reader.ReadLineAsync()}
+            }
+            $adapter=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '10.253.72.1' -ErrorAction SilentlyContinue|Select-Object -First 1
+            $attempt.address_ready=([bool]$adapter -and $adapter.AddressState -eq 'Preferred')
+            $route=Find-NetRoute -RemoteIPAddress '10.253.72.2' -ErrorAction SilentlyContinue|Where-Object {$_.PSObject.Properties.Name -contains 'DestinationPrefix'}|Select-Object -First 1
+            $attempt.route_ready=($attempt.address_ready -and $route -and $route.InterfaceIndex -eq $adapter.InterfaceIndex)
+            if(!$tunnelProcess){
+                $svc=Get-CimInstance Win32_Service -Filter ('Name='''+$name+'''') -ErrorAction SilentlyContinue
+                if($svc -and $svc.ProcessId -gt 0){
+                    $candidateProcess=Get-Process -Id $svc.ProcessId -ErrorAction SilentlyContinue
+                    if($candidateProcess -and $candidateProcess.Path -eq $ServiceExe -and $candidateProcess.Id -ne $record.ProcessId){$tunnelProcess=$candidateProcess}
+                }
+            }
+            if(!$ok -and $attempt.route_ready){
+                $attempt.payload_attempts++
+                try{
+                    $reply=Invoke-WebRequest -Uri 'http://10.253.72.2:18080/awg-proof' -TimeoutSec 2 -NoProxy
+                    if($reply.StatusCode -eq 200 -and $reply.Content -match '^AWG-PEER-OK 10\.253\.72\.1:'){$ok=$true;$attempt.payload=$true}
+                }catch{$attempt.error=$_.Exception.GetType().Name}
+            }
+            if($ok -and $connected -and $tunnelProcess){break}
+            Start-Sleep -Milliseconds 150
         }
-        if(!$ok){throw 'Daemon AWG encrypted peer payload missing'}
-        $null=Wait-Event $reader 'connected'
+        if(!$ok -or !$connected -or !$tunnelProcess){throw 'Daemon AWG activation/data/process proof incomplete; see attempts'}
+        $attempt.error=$null
         $watch=[Diagnostics.Stopwatch]::StartNew()
         Send-Message $writer @{type='deactivate'}
         $null=Wait-Event $reader 'disconnected'
         $active=$false
         Assert-Idle
+        $exitWatch=[Diagnostics.Stopwatch]::StartNew()
+        if(!$tunnelProcess.WaitForExit(5000)){throw 'Previous tunnel process remains after disconnect acknowledgement'}
+        $attempt.process_exit_ms=$exitWatch.ElapsedMilliseconds
+        $tunnelProcess.Dispose()
         if((Snapshot) -ne $baseline){throw 'Route/DNS baseline not restored'}
         $report.cycles+=@{cycle=$cycle;encrypted_payload=$true;disconnect_ms=$watch.ElapsedMilliseconds;scm_absent_at_ack=$true;baseline_restored=$true}
         $writer.Dispose();$reader.Dispose();$pipe.Dispose()
@@ -93,7 +128,15 @@ try{
 }catch{$failure=$_.Exception.Message;$report.error=$failure}
 finally{
     if($active -and $writer -and $pipe -and $pipe.IsConnected){
-        try{Send-Message $writer @{type='deactivate'};$null=Wait-Event $reader 'disconnected'}catch{Write-Warning 'Fixture daemon cleanup not confirmed'}
+        try{
+            Send-Message $writer @{type='deactivate'}
+            if($pending){
+                if(!$pending.Wait(40000)){throw 'Pending daemon event timeout'}
+                $line=$pending.GetAwaiter().GetResult()
+                $pending=$null
+                if(($line|ConvertFrom-Json).type -ne 'disconnected'){$null=Wait-Event $reader 'disconnected'}
+            }else{$null=Wait-Event $reader 'disconnected'}
+        }catch{Write-Warning 'Fixture daemon cleanup not confirmed'}
     }
     if($writer){$writer.Dispose()};if($reader){$reader.Dispose()};if($pipe){$pipe.Dispose()}
     if($peer){if(!$peer.HasExited){Stop-Process -Id $peer.Id -Force};$peer.Dispose()}
