@@ -1,6 +1,6 @@
 ﻿param([Parameter(Mandatory)][string]$Maintenance,[Parameter(Mandatory)][string]$Evidence)
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'Disposable Windows CI only'}
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN'){throw 'Disposable Windows CI only'}
 $exe=(Resolve-Path -LiteralPath $Maintenance).Path
 $result=[ordered]@{registry_identity_passed=$false;modify=$null;uninstall=$null;interactive_confirmation_tested=$false;windows11_settings_tested=$false;launch_context='external-system32'}
 function Save-Evidence { $result|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $Evidence -Encoding utf8 }
