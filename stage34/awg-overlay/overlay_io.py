@@ -121,7 +121,7 @@ if __name__ == "__main__":
         self_test()
     else:
         if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
-                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_REPOSITORY") != "SergPoletaev/AmneziaVPN-Enhanced"):
+                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_REPOSITORY") != "SergPoletaev/VoPreN"):
             raise SystemExit("Disposable runner only")
         if len(sys.argv)==4 and sys.argv[1]=="serve":
             serve(*sys.argv[2:])
