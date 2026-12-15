@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-15-rc19-installer-lifecycle-fix
+request=2026-12-15-rc19-installer-lifecycle-fix-v2
