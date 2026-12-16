@@ -801,7 +801,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build probe-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-          cmake -S stage38 -B fence-build "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
+          cmake -S build/stages/stage38 -B fence-build "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR"
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           cmake --build fence-build --config Release
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
