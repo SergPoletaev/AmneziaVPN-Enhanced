@@ -1,2 +1,2 @@
-request=2026-12-16-vopren-stage-layout-reorganization
+request=2026-12-16-vopren-stage-layout-path-fix
 mode=package
