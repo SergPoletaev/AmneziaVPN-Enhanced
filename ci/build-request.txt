@@ -1,2 +1,1 @@
-mode=package
-request=2026-12-16-vopren-stable-final-build-v5-all-test-guards
+request=2026-12-16-vopren-stable-final-build-v6-awg-guards
