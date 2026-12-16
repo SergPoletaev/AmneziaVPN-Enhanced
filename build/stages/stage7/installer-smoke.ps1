@@ -73,6 +73,7 @@ $report = [ordered]@{
     no_installed_binaries_after_uninstall = $false
     no_processes_after_uninstall = $false
     settings_residue_present = $null
+    settings_residue_details = $null
     tunnel_verified = $false
     premium_verified = $false
     passed = $false
@@ -576,14 +577,41 @@ try {
         }
     }
     $registryKey = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
-    $registrySettingsRemain = $false
-    if (Test-Path -LiteralPath $registryKey) {
+    $appDataPath = Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN'
+    $localAppDataPath = Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'
+    $registryExists = Test-Path -LiteralPath $registryKey
+    $registryValueNames = @()
+    $registrySubKeyNames = @()
+    if ($registryExists) {
         $key = Get-Item -LiteralPath $registryKey
-        $registrySettingsRemain = ($key.GetValueNames().Count -gt 0 -or $key.GetSubKeyNames().Count -gt 0)
+        $registryValueNames = @($key.GetValueNames())
+        $registrySubKeyNames = @($key.GetSubKeyNames())
     }
-    $report.settings_residue_present = $registrySettingsRemain -or
-        (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
-        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
+    $appDataExists = Test-Path -LiteralPath $appDataPath
+    $localAppDataExists = Test-Path -LiteralPath $localAppDataPath
+    $appDataEntries = @()
+    $localAppDataEntries = @()
+    if ($appDataExists) {
+        $appDataEntries = @(Get-ChildItem -LiteralPath $appDataPath -Force -ErrorAction SilentlyContinue |
+            Select-Object Name, FullName, Length, Mode)
+    }
+    if ($localAppDataExists) {
+        $localAppDataEntries = @(Get-ChildItem -LiteralPath $localAppDataPath -Force -ErrorAction SilentlyContinue |
+            Select-Object Name, FullName, Length, Mode)
+    }
+    $report.settings_residue_details = [ordered]@{
+        registry_key_exists = $registryExists
+        registry_value_names = $registryValueNames
+        registry_subkey_names = $registrySubKeyNames
+        appdata_path = $appDataPath
+        appdata_exists = $appDataExists
+        appdata_entries = $appDataEntries
+        localappdata_path = $localAppDataPath
+        localappdata_exists = $localAppDataExists
+        localappdata_entries = $localAppDataEntries
+    }
+    $report.settings_residue_present = ($registryValueNames.Count -gt 0 -or
+        $registrySubKeyNames.Count -gt 0 -or $appDataExists -or $localAppDataExists)
     Save-Report
     if (!$report.no_processes_after_uninstall) { throw 'VPN process remains after purge (30s grace period; see process IDs)' }
     $unexpectedStopEvents = @(Get-ServiceControlEvents $testStarted (Get-Date) | Where-Object { $_.id -in @(7031,7034) })
