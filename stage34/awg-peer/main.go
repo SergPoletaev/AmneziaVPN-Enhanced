@@ -24,7 +24,7 @@ import (
 
 func check(e error){if e!=nil{panic(e)}}
 func main(){
- if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||os.Getenv("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced"{panic("disposable runner only")}
+ if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||os.Getenv("GITHUB_REPOSITORY")!="SergPoletaev/VoPreN"{panic("disposable runner only")}
  if len(os.Args)!=2{panic("expected private fixture directory")}
  server,e:=ecdh.X25519().GenerateKey(rand.Reader);check(e)
  client,e:=ecdh.X25519().GenerateKey(rand.Reader);check(e)
