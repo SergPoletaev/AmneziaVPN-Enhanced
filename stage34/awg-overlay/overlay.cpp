@@ -58,7 +58,7 @@ int main(int argc,char **argv) {
     QTextStream out(stdout);
     const auto a=app.arguments();
     if(qEnvironmentVariable("GITHUB_ACTIONS")!="true"||qEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"
-        ||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced"||a.size()!=6)return 2;
+        ||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/VoPreN"||a.size()!=6)return 2;
     const QString python=a[1],worker=a[2],directAlias=a[3],direct=a[4];
     bool ok=false;const int dnsPort=a[5].toInt(&ok);
     if(!ok||dnsPort<1||dnsPort>65535||QHostAddress(direct).protocol()!=QAbstractSocket::IPv4Protocol)return 3;
