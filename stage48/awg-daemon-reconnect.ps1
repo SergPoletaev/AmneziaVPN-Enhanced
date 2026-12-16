@@ -1,6 +1,6 @@
 param([Parameter(Mandatory)][string]$PeerExe,[Parameter(Mandatory)][string]$ServiceExe,[Parameter(Mandatory)][string]$Evidence)
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced'){throw 'Disposable hosted runner only'}
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN'){throw 'Disposable hosted runner only'}
 $expected=Join-Path $env:ProgramFiles 'VoPreN\AmneziaVPN-service.exe'
 $daemonPid=0
 function Get-InstalledDaemonPid {
