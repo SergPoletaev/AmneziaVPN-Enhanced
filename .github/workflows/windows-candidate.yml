@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vopren-stable-release
+  group: vopren-stable-release-final
   cancel-in-progress: true
 jobs:
   audit:
