@@ -144,6 +144,42 @@ qint64 IpcServer::xrayStartExclusive(const QString &cfg)
     replace(DP, "#include <iphlpapi.h>\n#include <ws2tcpip.h>\n",
             "#include <ws2tcpip.h>\n#include <iphlpapi.h>\n#include <netioapi.h>\n")
     DT = "client/tests/domainRouting/testDomainRouting.cpp"
+    # Xray opens SOCKS and DNS inbounds on both TCP and UDP. Reserving only
+    # TCP can select a Windows excluded UDP port (WSA error 10013). Hold both
+    # transports until the Xray instance takes ownership of the selected port.
+    replace(DT, """    QTcpServer reserveSocks;
+    QVERIFY(reserveSocks.listen(QHostAddress::LocalHost, 0));
+    QTcpServer reserveDns;
+    QVERIFY(reserveDns.listen(QHostAddress::LocalHost, 0));""",
+            """    auto reserveTcpUdpPort = [](QTcpServer &tcp, QUdpSocket &udp) {
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            tcp.close();
+            udp.close();
+            if (!tcp.listen(QHostAddress::LocalHost, 0)) {
+                continue;
+            }
+            if (udp.bind(QHostAddress::LocalHost, tcp.serverPort())) {
+                return true;
+            }
+        }
+        tcp.close();
+        udp.close();
+        return false;
+    };
+    QTcpServer reserveSocks;
+    QUdpSocket reserveSocksUdp;
+    QVERIFY2(reserveTcpUdpPort(reserveSocks, reserveSocksUdp),
+             "Unable to reserve a TCP+UDP SOCKS port");
+    QTcpServer reserveDns;
+    QUdpSocket reserveDnsUdp;
+    QVERIFY2(reserveTcpUdpPort(reserveDns, reserveDnsUdp),
+             "Unable to reserve a TCP+UDP DNS port");""")
+    replace(DT, """    reserveSocks.close();
+    reserveDns.close();""",
+            """    reserveSocks.close();
+    reserveSocksUdp.close();
+    reserveDns.close();
+    reserveDnsUdp.close();""")
     replace(D, '        const QJsonObject sniffing = result.value("inbounds").toArray().first().toObject().value("sniffing").toObject();',
             '''        QJsonObject sniffing = result.value("inbounds").toArray().first().toObject().value("sniffing").toObject();
         // Native packet ingress trusts FakeDNS mappings, not an arbitrary HTTP
