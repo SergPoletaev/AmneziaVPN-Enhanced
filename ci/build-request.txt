@@ -1,2 +1,2 @@
-request=2026-12-16-vopren-synthetic-settings-cleanup
+request=2026-12-17-vopren-final-smoke-diagnostics
 mode=package
