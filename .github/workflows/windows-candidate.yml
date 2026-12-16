@@ -687,7 +687,7 @@ jobs:
     needs: [audit, compile]
     if: needs.audit.outputs.package == 'true' && needs.audit.outputs.validation_only != 'true' && needs.compile.result == 'success'
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
