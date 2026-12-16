@@ -4,7 +4,7 @@
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     if(qEnvironmentVariable("GITHUB_ACTIONS")!="true"||qEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"
-        ||qEnvironmentVariable("RUNNER_OS")!="Windows"||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced"
+        ||qEnvironmentVariable("RUNNER_OS")!="Windows"||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/VoPreN"
         ||argc!=2)return 2;
     if(app.arguments()[1]=="inspect"){
         const int state=VoprenDomainWfp::inspectFence();
