@@ -76,7 +76,7 @@ int main(int argc,char **argv)
     QCoreApplication app(argc,argv);
     if(qEnvironmentVariable("GITHUB_ACTIONS")!="true"
        ||qEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"
-       ||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/AmneziaVPN-Enhanced")return 2;
+       ||qEnvironmentVariable("GITHUB_REPOSITORY")!="SergPoletaev/VoPreN")return 2;
     QTextStream out(stdout);
     const auto args = app.arguments();
     const bool seed = args.size()==5 && args[3]=="--crash-seed";
