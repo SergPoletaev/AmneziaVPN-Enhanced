@@ -374,7 +374,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          foreach($file in Get-ChildItem stage27 -Filter *.ps1){
+          foreach($file in Get-ChildItem build/stages/stage27 -Filter *.ps1){
             $tokens=$null;$errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
             if($errors.Count){throw ($errors|Out-String)}
@@ -625,7 +625,7 @@ jobs:
           Copy-Item ../build/stages/stage46/cdn-presets "$out/CDN-presets" -Recurse
           New-Item -ItemType Directory "$out/Routing-Benchmark" | Out-Null
           foreach($file in @('START-BENCHMARK.cmd','Benchmark.ps1','Benchmark-Core.ps1','README-RU.txt')){
-            Copy-Item (Join-Path ../stage27 $file) "$out/Routing-Benchmark/"
+            Copy-Item (Join-Path ../build/stages/stage27 $file) "$out/Routing-Benchmark/"
           }
           Copy-Item ../build/stages/stage49/compare-benchmark.py "$out/Routing-Benchmark/"
           Copy-Item ../LICENSE "$out/LICENSE.txt"
