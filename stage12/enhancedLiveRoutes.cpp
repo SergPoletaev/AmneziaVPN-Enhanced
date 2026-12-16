@@ -24,7 +24,7 @@ int main(int argc, char **argv)
         gw.isInSubnet(QHostAddress("198.18.0.0"), 15)) return 2;
     if (qEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
         qEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
-        qEnvironmentVariable("GITHUB_REPOSITORY") != "SergPoletaev/AmneziaVPN-Enhanced") return 3;
+        qEnvironmentVariable("GITHUB_REPOSITORY") != "SergPoletaev/VoPreN") return 3;
     QRemoteObjectNode node;
     if (!node.connectToNode(QUrl("local:local:AmneziaVpnIpcInterface"))) return 4;
     QSharedPointer<IpcInterfaceReplica> replica(node.acquire<IpcInterfaceReplica>());
