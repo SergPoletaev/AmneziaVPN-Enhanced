@@ -1,2 +1,2 @@
-request=2026-12-16-vopren-stable-final-build-v7-package
+request=2026-12-16-vopren-stable-final-build-v8-native-probe-guard
 mode=package
