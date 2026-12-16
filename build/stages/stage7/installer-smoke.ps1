@@ -171,6 +171,9 @@ function Assert-Refused([string]$label) {
     }
 }
 $sentinel = $false
+$syntheticTestKey = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
+$syntheticTestKeyCreated = $false
+$syntheticTestValueCreated = $false
 $testStarted = Get-Date
 try {
     Save-Report
@@ -504,12 +507,13 @@ try {
     }
     if ($Extended) {
         # A synthetic non-secret setting, not the user's actual VPN configuration.
-        $testKey = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
+        $testKey = $syntheticTestKey
         Assert-MigrationMarker 'before synthetic preservation fixture'
-        # Registry provider New-Item -Force can erase an existing key and its values.
-        if (!(Test-Path -LiteralPath $testKey)) { New-Item -Path $testKey | Out-Null }
+        # Track ownership so cleanup removes only the empty key created by this test.
+        if (!(Test-Path -LiteralPath $testKey)) { New-Item -Path $testKey | Out-Null; $syntheticTestKeyCreated = $true }
         $testToken = [Guid]::NewGuid().ToString('N')
         New-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -Value $testToken -PropertyType String -Force | Out-Null
+        $syntheticTestValueCreated = $true
     }
     Assert-MigrationMarker 'after synthetic preservation fixture'
     if ($CandidateVersion -in @('rc11','rc12','rc13','rc14','rc15','rc16','rc17','rc18','rc19')) {
@@ -552,18 +556,34 @@ try {
     $report.remaining_processes_after_uninstall = @($remaining | Select-Object Id,ProcessName)
     $report.no_processes_after_uninstall = ($remaining.Count -eq 0)
     if ($remaining.Count) { $report.remaining_processes_after_uninstall | Format-Table | Out-Host }
-    $report.settings_residue_present = (Test-Path 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN') -or
-        (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
-        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
+    # Settings residue is measured after the synthetic fixture has been cleaned.
+
     Assert-MigrationMarker 'after candidate uninstall'
     $report.uninstall = $report.no_processes_after_uninstall
     if ($Extended) {
         $report.ipc_absent_after_uninstall = Test-ServicePipe $false
         $report.synthetic_settings_retained = ((Get-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -ErrorAction SilentlyContinue).EnhancedSyntheticPreservationTest -eq $testToken)
-        if ($report.synthetic_settings_retained) {
-            Remove-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest'
+        if ($report.synthetic_settings_retained -and $syntheticTestValueCreated) {
+            Remove-ItemProperty -LiteralPath $testKey -Name 'EnhancedSyntheticPreservationTest' -ErrorAction Stop
+            $syntheticTestValueCreated = $false
+        }
+        if ($syntheticTestKeyCreated -and (Test-Path -LiteralPath $testKey)) {
+            $key = Get-Item -LiteralPath $testKey
+            if ($key.GetValueNames().Count -eq 0 -and $key.GetSubKeyNames().Count -eq 0) {
+                Remove-Item -LiteralPath $testKey -Force
+                $syntheticTestKeyCreated = $false
+            }
         }
     }
+    $registryKey = 'HKCU:\Software\AmneziaVPN.ORG\AmneziaVPN'
+    $registrySettingsRemain = $false
+    if (Test-Path -LiteralPath $registryKey) {
+        $key = Get-Item -LiteralPath $registryKey
+        $registrySettingsRemain = ($key.GetValueNames().Count -gt 0 -or $key.GetSubKeyNames().Count -gt 0)
+    }
+    $report.settings_residue_present = $registrySettingsRemain -or
+        (Test-Path -LiteralPath (Join-Path $env:APPDATA 'AmneziaVPN.ORG\AmneziaVPN')) -or
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AmneziaVPN.ORG\AmneziaVPN'))
     Save-Report
     if (!$report.no_processes_after_uninstall) { throw 'VPN process remains after purge (30s grace period; see process IDs)' }
     $unexpectedStopEvents = @(Get-ServiceControlEvents $testStarted (Get-Date) | Where-Object { $_.id -in @(7031,7034) })
