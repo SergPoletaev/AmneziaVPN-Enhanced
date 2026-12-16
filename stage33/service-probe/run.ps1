@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$ServiceExe,
       [switch]$ExpectNativeDisabled)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/AmneziaVPN-Enhanced') {throw 'Disposable runner only'}
+    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'SergPoletaev/VoPreN') {throw 'Disposable runner only'}
 $ServiceExe=(Resolve-Path -LiteralPath $ServiceExe).Path
 $Probe=(Resolve-Path -LiteralPath $Probe).Path
 $Evidence=(Resolve-Path -LiteralPath $Evidence).Path
