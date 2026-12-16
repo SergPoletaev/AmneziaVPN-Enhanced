@@ -1,2 +1,2 @@
 mode=package
-request=2026-12-16-vopren-stable-final-build-v4-benchmark-guard
+request=2026-12-16-vopren-stable-final-build-v5-all-test-guards
