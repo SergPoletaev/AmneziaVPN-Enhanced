@@ -17,11 +17,11 @@ This release freezes the current Windows x64 feature set. No experimental native
 - No automatic rollback is implemented or planned. If a build has a problem, uninstall it and choose the desired installer.
 
 ## Verification provenance
-- Operator-confirmed Windows 11 installation in `C:\\Program Files\\VoPreN`.
-- Operator-confirmed removal through Windows 11 Settings → Apps; no residual application components were observed.
-- Operator-confirmed recognition of the existing Premium configuration. This confirms configuration recognition only; it is not a claim that every Premium subscription or server is verified.
-- The release build metadata keeps `premium_verified=false` and `runtime_verified=false` until the exact final CI smoke evidence is available. Synthetic CI fixtures are not represented as a real production subscription.
-- The exact final CI runtime report and installer checksum are distributed alongside the build artifact.
+- Operator-confirmed installation and launch on Windows 11.
+- Operator-confirmed recognition of the Premium configuration and successful real VPN connection using the installed VoPreN 1.0.0 Stable build.
+- Earlier operator validation confirmed clean uninstall behavior with no residual application components.
+- The archived CI build metadata records `premium_verified=false` and `runtime_verified=false` because those fields describe what the automated CI fixture itself verified at build time. They are not a representation of the later operator-confirmed Premium recognition and real VPN connection; the artifact metadata is intentionally not rewritten after the fact.
+- The final CI runtime smoke report and installer checksum are retained with the build artifact.
 
 ## Source and license
 The project is based on the pinned AmneziaVPN 5.1.1.10 upstream revision in `manifest.json`. The build carries `source-changes.patch` and its SHA-256 in `build-info.json`; apply the patch to the pinned upstream source revision to reproduce the integrated source changes. Upstream attribution and GNU GPL v3 licensing are retained.

@@ -1,39 +1,39 @@
 # VoPreN — карта репозитория
 
-Снимок до уборки: [b72974b2fe00c40fe400c0ce5e576f78f0b7981a](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a); архивная ветка [archive/pre-cleanup-2026-12-12](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/archive/pre-cleanup-2026-12-12). История Git не переписывается. Удалённые из main исторические материалы доступны там.
+Актуальная карта ветки `main` для VoPreN 1.0.0 Stable. История Git не переписывается. Неиспользуемые в текущем Stable-конвейере этапы разработки и старые CI-запросы перенесены в `archive/`; они сохранены для справки.
 
-## Текущие компоненты
+## Корень проекта
 
-| Каталоги | Назначение |
+| Путь | Назначение |
 |---|---|
-| stage2, stage3, stage4, stage5, stage6 | Доменный движок, упаковка, массовые списки, российские базы и синхронизация |
-| stage7, stage8, stage9, stage12, stage14, stage16 | Установка, службы, защитные проверки, реальные маршруты и подписка |
-| stage19, stage21, stage22, stage24, stage26 | Палитра, ребрендинг, независимость режимов, массовое редактирование, интерфейс |
-| stage29 | Проверка зарегистрированных команд обслуживания Windows |
-| stage31 | RC12: исправления интерфейса, поддержка и браузерный прототип |
-| stage27 | Benchmark v2 и его тесты |
-| stage30 | Текущий помощник RC11 и возврат к RC10 |
-| stage28 | Экспериментальная VLESS-ветка; сохранена для анализа регрессии, исключена из изолированной RC12 проверки |
-| stage11, stage13, stage18 | Дополнительные инструменты резервного восстановления, переносимого экспорта и возврата к официальному клиенту |
+| `README.md` | Обзор проекта, ограничения и инструкции по релизам |
+| `manifest.json` | Зафиксированная upstream-база AmneziaVPN 5.1.1.10 и точные ревизии интеграций |
+| `prepare.py` | Воспроизводимая подготовка pinned source candidate |
+| `patches/` | Локальные патчи, применяемые `prepare.py` |
+| `.github/workflows/windows-candidate.yml` | Единый Stable CI: аудит, сборка, упаковка и runtime smoke |
+| `ci/build-request.txt` | Единственный файл-триггер push-сборки |
+| `diagnostics/` | Исходники интеграции диагностических функций |
+| `installer/diagnostics/` | Диагностические ресурсы установщика |
+| `docs/` | Текущая документация и исторические отчёты RC |
 
-## Actions
+## Активные этапы сборки
 
-- windows-candidate — основной конвейер (пока конфигурация RC11; перед RC12 необходимо переключить на Stage31 и исключить Stage28).
-- rc12-qml — текущая изолированная проверка интерфейса и браузерного прототипа.
-- rc11-transition — репетиция текущего перехода и отката.
-- routing-benchmark — проверка Benchmark v2.
-- release-source — аудит исходников; vless-source — исследовательский аудит Stage28.
-- rc6-test-kit, rc8-offline-assistant — вспомогательные комплекты восстановления/экспорта.
+Эти каталоги используются текущим workflow напрямую или содержат необходимые ему исходники и тестовые фикстуры. Не перемещать без одновременного обновления workflow и повторной проверки CI.
 
-## Архивировано из main
+| Группа | Каталоги | Назначение |
+|---|---|---|
+| Подготовка и интеграция | `stage2`, `stage3`, `stage4`, `stage5`, `stage6`, `stage8`, `stage9` | Доменная маршрутизация, bulk-операции, RU-базы, lifecycle службы, подготовка и защита установщика |
+| Интеграция клиента | `stage12`, `stage14`, `stage19`, `stage21`, `stage22`, `stage24`, `stage26`, `stage31`, `stage33`, `stage43`, `stage45`, `stage48`, `stage50`, `stage52` | Функциональные интеграции и проверки, входящие в Stable candidate |
+| Профиль и обслуживание | `stage16`, `stage29` | Проверка публичного профиля и зарегистрированных команд обслуживания |
+| Тесты и упаковка | `stage7`, `stage27`, `stage32`, `stage34`, `stage38`, `stage46`, `stage49`, `stage51` | Installer/runtime smoke, benchmark, native bindings, AWG peer/overlay, WFP fixture, CDN presets и Qt Installer Framework |
 
-- [stage10](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage10)
-- [stage15](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage15)
-- [stage17](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage17)
-- [stage20](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage20)
-- [stage23](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage23)
-- [stage25](https://github.com/SergPoletaev/AmneziaVPN-Enhanced/tree/b72974b2fe00c40fe400c0ce5e576f78f0b7981a/stage25)
+## Архив
 
-Также убраны 13 старых workflows и соответствующие запросы запуска. Сохранённые workflows, их файлы запросов и зависимости не менялись. Архивация не пересобирает программу, не изменяет сетевое ядро, настройки пользователя или существующие артефакты; сроки хранения артефактов определяет GitHub. Дальнейшее объединение активных Stage в функциональные каталоги — отдельный рефакторинг после проверки RC12.
+- `archive/development-stages/` — прежние экспериментальные, вспомогательные и промежуточные этапы, которые не вызываются текущим Stable workflow.
+- `archive/ci-requests/` — старые запросы запусков CI. Активный `ci/build-request.txt` оставлен на прежнем месте.
 
-RC12: main Windows workflow switched to Stage31 + diagnostics/integrate.py (Stage28 excluded). Existing source audit workflows remain historical/research. New diagnostics and installer/diagnostics folders are active. RC12 migration rehearsal remains separate, after exact installer artifact exists.
+Архивные материалы не входят в текущую сборку. Их перенос не меняет содержимое исходников VoPreN, сетевое ядро, установщик или настройки пользователя. История Git и отдельная архивная ветка сохраняются.
+
+## Проверка перед реорганизацией
+
+Список активных каталогов сверяется с путями, вызываемыми в `.github/workflows/windows-candidate.yml`. Любое дальнейшее объединение активных этапов в функциональные каталоги — отдельный рефакторинг: сначала обновить все ссылки и затем подтвердить полную цепочку audit → compile → smoke.
